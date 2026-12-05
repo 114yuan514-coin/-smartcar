@@ -1,0 +1,36 @@
+# =====================================================================
+# 2026 室外 5G 无人车 · 云服务器 FRP 服务端配置 (frps.toml)
+# 适配：中国电信 5G（CGNAT 穿透） + 模拟/公网云服务器
+#
+# 云服务器安全组必须同时放行以下端口：
+#   TCP 7000       : FRP 握手主控口
+#   TCP 6000       : 车端 SSH 映射口
+#   UDP 19000      : 5G 遥控心跳与控制指令口 (20Hz)
+#   TCP 19001      : 2 号区 SWITCH_AUTO 切自主可靠指令口
+#   TCP/UDP 19002  : 5G 实时图传口
+#   TCP/UDP 5201   : iperf3 上行带宽测速口（可选但强烈建议）
+# =====================================================================
+
+bindAddr = "0.0.0.0"
+bindPort = 7000
+
+auth.method = "token"
+auth.token = "smartcar2026_ct5g"
+
+# 仅允许白名单端口映射，降低公网暴露面
+allowPorts = [
+  { single = 6000 },
+  { start = 19000, end = 19002 },
+  { single = 5201 }
+]
+
+# 针对中国电信 5G 基站 NAT 会话回收优化的心跳与连接复用
+transport.tcpMux = true
+transport.tcpMuxKeepaliveInterval = 20
+transport.heartbeatTimeout = 45
+transport.maxPoolCount = 10
+
+# 日志配置
+log.to = "/var/log/frps.log"
+log.level = "info"
+log.maxDays = 7

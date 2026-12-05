@@ -1,0 +1,15 @@
+[Unit]
+Description=FRP Client for SmartCar 2026 (China Telecom 5G)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Restart=always
+RestartSec=3
+ExecStart=/usr/local/bin/frpc -c /etc/frp/frpc.toml
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

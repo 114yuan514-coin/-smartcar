@@ -1,0 +1,15 @@
+[Unit]
+Description=FRP Server for SmartCar 2026 (5G Remote Driving)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Restart=always
+RestartSec=3
+ExecStart=/usr/local/bin/frps -c /etc/frp/frps.toml
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

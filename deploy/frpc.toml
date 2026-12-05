@@ -1,0 +1,70 @@
+# =====================================================================
+# 2026 室外 5G 无人车 · 车端 FRP 客户端配置 (frpc.toml)
+# 运营商：中国电信 5G (APN: ctnet, 默认 5G 网卡 wwan0 / usb0)
+# 云端 IP：当前为【模拟公网 IP: 203.0.113.10】
+#
+# 【使用说明】
+#   1. 本地虚拟机模拟演练时：可将 serverAddr 临时改为本地宿主机/模拟云 IP
+#   2. 购买真实云服务器后：只需将 serverAddr 改为真实公网 IP，其余零修改！
+# =====================================================================
+
+serverAddr = "203.0.113.10"      # [模拟公网IP] 买到真云服后替换为真实公网IP（严禁正式赛填127.0.0.1或192.168.*）
+serverPort = 7000
+
+auth.method = "token"
+auth.token = "smartcar2026_ct5g" # 必须与云端 frps.toml 完全一致
+
+# 启动失败时不退出，持续重连（防止 5G 模组开机拨号慢于 frpc 导致断链）
+loginFailExit = false
+
+# 针对中国电信 5G NAT 保活优化（15s 心跳防止运营商回收空闲隧道）
+transport.protocol = "tcp"
+transport.tcpMux = true
+transport.tcpMuxKeepaliveInterval = 20
+transport.heartbeatInterval = 15
+transport.heartbeatTimeout = 45
+transport.dialServerTimeout = 10
+
+log.to = "/var/log/frpc.log"
+log.level = "info"
+log.maxDays = 7
+
+# 规则 1：车端 SSH 穿透（远控端执行：ssh yuan@<CLOUD_IP> -p 6000）
+[[proxies]]
+name = "car_ssh"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = 6000
+
+# 规则 2：5G 遥控心跳与控制指令口（20Hz UDP，断网 0.3s 降速 / 0.8s 急停归 0）
+[[proxies]]
+name = "car_udp_ctrl"
+type = "udp"
+localIP = "127.0.0.1"
+localPort = 19000
+remotePort = 19000
+
+# 规则 3：2 号切换区 SWITCH_AUTO 可靠切自主指令口（TCP，收包即不可逆锁死遥控）
+[[proxies]]
+name = "car_tcp_switch"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 19001
+remotePort = 19001
+
+# 规则 4：5G 实时图传口（TCP 主通道，兼容电信部分基站 UDP 限速场景）
+[[proxies]]
+name = "car_video_tcp"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 19002
+remotePort = 19002
+
+# 规则 5：5G 实时图传口（UDP 低延迟通道，按需启用）
+[[proxies]]
+name = "car_video_udp"
+type = "udp"
+localIP = "127.0.0.1"
+localPort = 19002
+remotePort = 19002
