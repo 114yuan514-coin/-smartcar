@@ -1,0 +1,7 @@
+# 2026 XT-NetRC (Ubuntu 20.04 / Python 3.8+) 核心依赖
+opencv-python>=4.5.0
+numpy>=1.21.0
+# 实车串口底盘/IMU 通信（阶段 2 到车后启用）
+pyserial>=3.5
+# 实车 6 TOPS NPU 推理（阶段 3 按小豚官方镜像版本安装 rknn-toolkit-lite2）
+# rknn-toolkit-lite2

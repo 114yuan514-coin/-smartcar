@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Runtime logs, blackbox captures & generated visualizations
+logs/
+blackbox_logs/
+sim_output/
+*.log
+snap_*.jpg
+docs/real_site_samples/annotated_*.jpg
+
+# OS & editor temp files
+*.tmp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
