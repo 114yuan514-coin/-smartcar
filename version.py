@@ -6,6 +6,6 @@ smartcar_2026 唯一版本真源：
   - 每次版本更迭递增版本号（例如 V1.0.1 -> V1.0.2）。
 """
 
-VERSION_NUM = "1.0.6"
+VERSION_NUM = "1.0.7"
 VERSION = f"V{VERSION_NUM}"
 RELEASE_NAME = f"smartcar_2026_{VERSION}"

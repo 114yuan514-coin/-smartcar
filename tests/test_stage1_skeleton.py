@@ -15,6 +15,7 @@ import json
 import os
 import socket
 import sys
+import time
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -87,7 +88,7 @@ def main():
 
     act_z1 = fsm.step_auto(None, None, now_t=2.0, sim_events={"zebra_at_stop_line": True})
     assert act_z1["play_voice"] is True and act_z1["speed"] == 0.0
-    act_z2 = fsm.step_auto(None, None, now_t=12.1)  # 非阻塞满 10.1s
+    act_z2 = fsm.step_auto(None, None, now_t=2.0 + float(cfg["vision"]["zebra_stop_sec"]) + 0.05)  # 非阻塞停满 zebra_stop_sec
     assert fsm.stage == "STAGE_3_TRAFFIC" and fsm.zebra_done and act_z2["gimbal_pose"] == "TRAFFIC_UP"
 
     act_tl = fsm.step_auto(None, None, now_t=18.0, sim_events={"green_light": True})
@@ -180,6 +181,9 @@ def main():
             pushed = streamer.push_frame(test_img, force=True)
             assert pushed is not None and len(pushed) > 200
             rx_jpg = recv_frame(cli, timeout=2.0)
+            t_wait = time.monotonic()
+            while streamer.tx_frames < 1 and (time.monotonic() - t_wait) < 0.2:
+                time.sleep(0.005)
             assert rx_jpg == pushed and streamer.tx_frames >= 1
             decoded = cv2.imdecode(np.frombuffer(rx_jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
             assert decoded is not None and decoded.shape[:2] == (360, 480)

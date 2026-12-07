@@ -189,12 +189,15 @@ def run_smartcar(cfg: dict, project_root: str = ".", sim_mode: bool = True,
                 last_wd_status = wd_status
             else:
                 # 严格按真实新帧推进视觉状态机（防止 50Hz 主循环重复消费 30fps 同帧导致防抖缩水/PD微分归零）
-                has_new_frame = (front_seq != last_front_seq) or (
-                    fsm.stage == "STAGE_3_TRAFFIC" and gimbal_seq != last_gimbal_seq
-                )
-                need_timer_tick = (fsm.stage == "STAGE_2_ZEBRA" and fsm.zebra_stopping) or (
-                    fsm.stage == "STAGE_6_FINISH"
-                )
+                if fsm.stage == "STAGE_6_FINISH":
+                    # 完赛高清扫码阶段仅在云台副摄产出真实新帧时触发微调与降曝，杜绝 50Hz/前摄帧重复微调导致舵机抖动！
+                    has_new_frame = (gimbal_seq != last_gimbal_seq)
+                    need_timer_tick = False
+                else:
+                    has_new_frame = (front_seq != last_front_seq) or (
+                        fsm.stage == "STAGE_3_TRAFFIC" and gimbal_seq != last_gimbal_seq
+                    )
+                    need_timer_tick = (fsm.stage == "STAGE_2_ZEBRA" and fsm.zebra_stopping)
                 if has_new_frame or need_timer_tick:
                     trip_cm = sensors.read_trip_distance_cm()
                     yaw_deg = sensors.read_yaw_deg()

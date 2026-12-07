@@ -1,13 +1,13 @@
-# smartcar_2026 (V1.0.6) — 2026 室外 5G 远程驾驶无人车全链路工程（XT-NetRC）
+# smartcar_2026 (V1.0.7) — 2026 室外 5G 远程驾驶无人车全链路工程（XT-NetRC）
 
-> 当前封版版本：`V1.0.6`（唯一版本真源：[version.py](version.py)，同步展示于启动安检门、8088 3D 演示页面顶栏/标题栏与发布包命名 `smartcar_2026_V1.0.6`）。  
+> 当前封版版本：`V1.0.7`（唯一版本真源：[version.py](version.py)，同步展示于启动安检门、8088 3D 演示页面顶栏/标题栏与发布包命名 `smartcar_2026_V1.0.7`）。  
 > 面向 2026 第二十一届全国大学生智能汽车竞赛（室外赛项二：室外 5G 远程驾驶无人车赛）的实车化工程代码库与双轨闭环仿真平台。  
 > 单一代码库承诺：主轨（Python + OpenCV + Three.js 3D）、附轨（ROS 2 Lyrical + Modern Gazebo 10.7 3D 物理引擎）与上实车共用 100% 同一套 `vision/` + `fsm/` + `drivers/` 核心代码，仅通过 JSON 标定相机几何与场景参数。  
 > 通信配置：中国电信 5G（APN: `ctnet`）+ FRP 内网穿透（默认占位模拟公网 IP `203.0.113.10`，部署真云服可用 `tools/sync_cloud_ip.py` 一键替换）。
 
 ---
 
-## V1.0.6 核心特性与升级亮点
+## V1.0.7 核心特性与升级亮点
 
 1. 8 条上车红线 0 违规 & Python 3.8 实车兼容：
    - 主循环零阻塞 `sleep` / 零逐帧同步落盘（异步黑匣子 `utils/blackbox.py`） / 唯一 `VideoCapture` 入口（[drivers/camera.py](drivers/camera.py)）/ 底层舵机强限幅 `±30°` + `dt` 归一化角速度限幅 `150°/s` + 摄像头 USB 断流超时急停（`0.35s`）+ 帧序号去重 + 线程安全底盘锁 + 8 条红线 AST 扫雷 0 违规。
@@ -35,7 +35,7 @@
 smartcar_2026/
 ├── main.py                                  # 唯一封版实车主入口
 ├── config_launcher.py                       # 发车安检门（参数/5G/看门狗/状态锁清零）
-├── version.py                               # 唯一版本真源 (V1.0.6)
+├── version.py                               # 唯一版本真源 (V1.0.7)
 ├── requirements.txt                         # Python 核心依赖
 ├── configs/                                 # 7 套全参数化场景配置（主轨 5 套 + Gazebo 2 套）
 │   ├── config_sunny.json                    # 一轮保底·正午晴天红道 (<30s)
