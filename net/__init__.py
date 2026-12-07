@@ -2,6 +2,6 @@
 
 from .udp_watchdog import UdpRemoteReceiver
 from .tcp_switch import TcpAutoSwitchServer
-from .video_stream import AdaptiveVideoStreamer
+from .video_stream import AdaptiveVideoStreamer, recv_frame
 
-__all__ = ["UdpRemoteReceiver", "TcpAutoSwitchServer", "AdaptiveVideoStreamer"]
+__all__ = ["UdpRemoteReceiver", "TcpAutoSwitchServer", "AdaptiveVideoStreamer", "recv_frame"]

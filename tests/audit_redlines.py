@@ -13,6 +13,7 @@ r"""
   5. 所有 configs/*.json 均必须通过 config_launcher.validate_config() 安检。
 """
 
+import ast
 import json
 import os
 import re
@@ -61,18 +62,24 @@ def main():
 
     for rel, full in iter_py_files():
         with open(full, "r", encoding="utf-8") as f:
-            for lineno, raw in enumerate(f, 1):
-                # 忽略纯注释行
-                code = raw.split("#", 1)[0]
-                if not code.strip():
-                    continue
-                for rule_name, pat in FORBIDDEN_PATTERNS:
-                    if pat.search(code):
-                        violations.append(f"{rel}:{lineno} [{rule_name}] -> {raw.strip()}")
-                if "VideoCapture" in code:
-                    vc_hits.append(f"{rel}:{lineno}")
-                    if rel != "drivers/camera.py":
-                        violations.append(f"{rel}:{lineno} [VideoCapture越界调用] 仅允许在 drivers/camera.py 中打开摄像头")
+            src_text = f.read()
+        # 2026 XT-NetRC 实车系统为 Ubuntu 20.04 + Python 3.8：强制校验 AST 兼容 Python 3.8 语法！
+        try:
+            ast.parse(src_text, filename=rel, feature_version=(3, 8))
+        except SyntaxError as exc:
+            violations.append(f"{rel}:{exc.lineno} [Python 3.8 语法不兼容] -> {exc.msg}")
+        for lineno, raw in enumerate(src_text.splitlines(), 1):
+            # 忽略纯注释行
+            code = raw.split("#", 1)[0]
+            if not code.strip():
+                continue
+            for rule_name, pat in FORBIDDEN_PATTERNS:
+                if pat.search(code):
+                    violations.append(f"{rel}:{lineno} [{rule_name}] -> {raw.strip()}")
+            if "VideoCapture" in code:
+                vc_hits.append(f"{rel}:{lineno}")
+                if rel != "drivers/camera.py":
+                    violations.append(f"{rel}:{lineno} [VideoCapture越界调用] 仅允许在 drivers/camera.py 中打开摄像头")
 
     # 校验全部 JSON 配置
     cfg_dir = os.path.join(PROJECT_ROOT, "configs")

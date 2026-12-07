@@ -1,131 +1,212 @@
 {
-  "scene_name": "第二轮国一冲刺档_正午晴天红底逆时针",
-  "track_color": "red",
-  "track_dir": -1,
-  "network": {
-    "carrier": "china_telecom_5g",
-    "apn": "ctnet",
-    "net_interface": "wwan0",
-    "cloud_ip_mode": "simulated",
-    "cloud_ip": "203.0.113.10",
-    "local_sim_ip": "127.0.0.1",
-    "frp_token": "smartcar2026_ct5g",
-    "ports": {
-      "frp_server": 7000,
-      "ssh": 6000,
-      "udp_ctrl": 19000,
-      "tcp_switch": 19001,
-      "video_stream": 19002,
-      "iperf3": 5201
-    },
-    "local_ports": {
-      "ssh": 22,
-      "udp_ctrl": 19000,
-      "tcp_switch": 19001,
-      "video_stream": 19002
-    },
-    "remote_hz": 20,
-    "watchdog_slow_sec": 0.30,
-    "watchdog_stop_sec": 0.80,
-    "watchdog_slow_scale": 0.35,
-    "remote_idle_warn_sec": 10.0,
-    "video_profiles": {
-      "remote_std": { "width": 480, "height": 360, "fps": 20, "jpeg_quality": 55 },
-      "remote_survival": { "width": 320, "height": 240, "fps": 12, "jpeg_quality": 40 },
-      "qr_hd": { "width": 1920, "height": 1080, "fps": 4, "jpeg_quality": 82 }
-    }
-  },
-  "devices": {
-    "cam_front": "/dev/cam_front",
-    "cam_gimbal": "/dev/cam_gimbal",
-    "imu_port": "/dev/imu_port",
-    "chassis_port": "/dev/chassis_port"
-  },
-  "camera": {
-    "width": 640,
-    "height": 480,
-    "fps": 30,
-    "horizon_y": 215,
-    "auto_exposure": false,
-    "manual_exposure": -7,
-    "qr_manual_exposure": -8
-  },
-  "vision": {
-    "mode": "AUTO",
-    "confirm_frames": 3,
-    "max_ai_infer_ms": 80.0,
-    "ai_conf_thresh": 0.35,
-    "ai_nms_iou": 0.45,
-    "blue_hsv_lower": [95, 90, 60],
-    "blue_hsv_upper": [130, 255, 255],
-    "yellow_hsv_lower": [18, 90, 90],
-    "yellow_hsv_upper": [35, 255, 255],
-    "red_hsv_lower1": [0, 90, 60],
-    "red_hsv_upper1": [10, 255, 255],
-    "red_hsv_lower2": [170, 90, 60],
-    "red_hsv_upper2": [179, 255, 255],
-    "green_hsv_lower": [35, 85, 55],
-    "green_hsv_upper": [85, 255, 255],
-    "board_roi": [80, 210, 140, 500],
-    "board_on_ratio": 0.30,
-    "board_off_ratio": 0.08,
-    "board_bg_ratio": 0.01,
-    "white_s_max": 55,
-    "white_v_min": 205,
-    "lane_scan_rows": [320, 350, 380],
-    "default_half_width": 160.0,
-    "zebra_binary_thresh": 200,
-    "zebra_min_jumps": 5,
-    "zebra_stop_y": 355,
-    "zebra_stop_sec": 10.0,
-    "traffic_pixel_thresh": 350,
-    "cone_min_area": 180,
-    "cone_max_area": 1800,
-    "cone_roi_y1": 230,
-    "cone_avoid_start_y": 252,
-    "cone_avoid_full_y": 284,
-    "cone_passed_min_y": 325,
-    "cone_recover_sec": 0.12,
-    "parking_board_min_area": 4000,
-    "parking_yellow_min_px": 1500
-  },
-  "control": {
-    "kp": 0.16,
-    "kd": 0.22,
-    "servo_center": 156.5,
-    "servo_limit_deg": 30.0,
-    "speed_fast": 3.75,
-    "speed_cruise": 3.20,
-    "speed_zebra_far": 1.85,
-    "speed_traffic_approach": 2.25,
-    "speed_avoid": 2.00,
-    "speed_parking": 1.65,
-    "speed_parking_final": 1.35,
-    "speed_slow": 1.00,
-    "speed_escape": 0.65,
-    "max_stop_watchdog_sec": 16.0
-  },
-  "parking": {
-    "wheel_circumference_cm": 25.0,
-    "pulses_per_rev": 1000,
-    "safe_min_depth_cm": 65.0,
-    "target_depth_cm": 105.0,
-    "safe_max_depth_cm": 125.0
-  },
-  "gimbal": {
-    "drive_pitch_deg": 0.0,
-    "traffic_pitch_up_deg": 25.0,
-    "qr_pitch_deg": -28.0,
-    "yaw_center_deg": 0.0
-  },
-  "voice": {
-    "wav_path": "assets/cheer.wav",
-    "expected_text": "我是×××（学校）×××（队名）的智能车，请为我加油！"
-  },
-  "blackbox": {
-    "log_dir": "blackbox_logs",
-    "jpeg_quality": 65,
-    "warn_temp_c": 75.0,
-    "min_disk_free_gb": 2.0
-  }
+    "scene_name":  "第二轮国一冲刺档_正午晴天红底逆时针",
+    "track_color":  "red",
+    "track_dir":  -1,
+    "network":  {
+                    "carrier":  "china_telecom_5g",
+                    "apn":  "ctnet",
+                    "net_interface":  "wwan0",
+                    "cloud_ip_mode":  "simulated",
+                    "cloud_ip":  "203.0.113.10",
+                    "local_sim_ip":  "127.0.0.1",
+                    "frp_token":  "smartcar2026_ct5g",
+                    "ports":  {
+                                  "frp_server":  7000,
+                                  "ssh":  6000,
+                                  "udp_ctrl":  19000,
+                                  "tcp_switch":  19001,
+                                  "video_stream":  19002,
+                                  "iperf3":  5201
+                              },
+                    "local_ports":  {
+                                        "ssh":  22,
+                                        "udp_ctrl":  19000,
+                                        "tcp_switch":  19001,
+                                        "video_stream":  19002
+                                    },
+                    "remote_hz":  20,
+                    "watchdog_slow_sec":  0.30,
+                    "watchdog_stop_sec":  0.80,
+                    "watchdog_slow_scale":  0.35,
+                    "remote_idle_warn_sec":  10.0,
+                    "video_profiles":  {
+                                           "remote_std":  {
+                                                              "width":  480,
+                                                              "height":  360,
+                                                              "fps":  20,
+                                                              "jpeg_quality":  55
+                                                          },
+                                           "remote_survival":  {
+                                                                   "width":  320,
+                                                                   "height":  240,
+                                                                   "fps":  12,
+                                                                   "jpeg_quality":  40
+                                                               },
+                                           "qr_hd":  {
+                                                         "width":  1920,
+                                                         "height":  1080,
+                                                         "fps":  4,
+                                                         "jpeg_quality":  82
+                                                     }
+                                       }
+                },
+    "devices":  {
+                    "cam_front":  "/dev/cam_front",
+                    "cam_gimbal":  "/dev/cam_gimbal",
+                    "imu_port":  "/dev/imu_port",
+                    "chassis_port":  "/dev/chassis_port"
+                },
+    "camera":  {
+                   "width":  640,
+                   "height":  480,
+                   "fps":  30,
+                   "horizon_y":  215,
+                   "auto_exposure":  false,
+                   "manual_exposure":  -7,
+                   "qr_manual_exposure":  -8,
+                   "exposure_unit":  "legacy_ev"
+               },
+    "vision":  {
+                   "mode":  "AUTO",
+                   "confirm_frames":  3,
+                   "max_ai_infer_ms":  80.0,
+                   "ai_conf_thresh":  0.35,
+                   "ai_nms_iou":  0.45,
+                   "blue_hsv_lower":  [
+                                          95,
+                                          90,
+                                          60
+                                      ],
+                   "blue_hsv_upper":  [
+                                          130,
+                                          255,
+                                          255
+                                      ],
+                   "yellow_hsv_lower":  [
+                                            18,
+                                            90,
+                                            90
+                                        ],
+                   "yellow_hsv_upper":  [
+                                            35,
+                                            255,
+                                            255
+                                        ],
+                   "red_hsv_lower1":  [
+                                          0,
+                                          90,
+                                          60
+                                      ],
+                   "red_hsv_upper1":  [
+                                          10,
+                                          255,
+                                          255
+                                      ],
+                   "red_hsv_lower2":  [
+                                          170,
+                                          90,
+                                          60
+                                      ],
+                   "red_hsv_upper2":  [
+                                          179,
+                                          255,
+                                          255
+                                      ],
+                   "green_hsv_lower":  [
+                                           35,
+                                           85,
+                                           55
+                                       ],
+                   "green_hsv_upper":  [
+                                           85,
+                                           255,
+                                           255
+                                       ],
+                   "board_roi":  [
+                                     80,
+                                     210,
+                                     140,
+                                     500
+                                 ],
+                   "board_on_ratio":  0.30,
+                   "board_off_ratio":  0.08,
+                   "board_bg_ratio":  0.01,
+                   "white_rel_sat_max":  0.38,
+                   "white_contrast_min":  26.0,
+                   "white_rel_ratio":  0.42,
+                   "lane_scan_rows":  [
+                                          320,
+                                          350,
+                                          380
+                                      ],
+                   "default_half_width":  160.0,
+                   "zebra_min_stripes":  4,
+                   "zebra_stop_y":  383,
+                   "zebra_stop_sec":  10.0,
+                   "traffic_pixel_thresh":  350,
+                   "tl_active_thresh":  50.0,
+                   "tl_dominance_ratio":  1.80,
+                   "tl_temporal_drop":  -30.0,
+                   "tl_temporal_rise":  30.0,
+                   "cone_min_area":  180,
+                   "cone_max_area":  1800,
+                   "cone_roi_y1":  230,
+                   "cone_avoid_start_y":  252,
+                   "cone_avoid_full_y":  284,
+                   "cone_passed_min_y":  325,
+                   "cone_recover_sec":  0.12,
+                   "parking_yellow_min_pct":  0.22,
+                   "parking_yellow_min_span":  0.16,
+                   "parking_yellow_g_over_r":  0.62,
+                   "parking_yellow_rg_b_ratio":  0.32,
+                   "parking_blue_b_minus_r":  0.45,
+                   "parking_horizon_offset_ratio":  0.08,
+                   "tl_slowdown_span_px":  105,
+                   "npu_model_path":  ""
+               },
+    "control":  {
+                    "kp":  0.16,
+                    "kd":  0.22,
+                    "servo_center":  156.5,
+                    "servo_limit_deg":  30.0,
+                    "speed_fast":  4.1,
+                    "speed_cruise":  3.55,
+                    "speed_zebra_far":  2.35,
+                    "speed_traffic_approach":  2.85,
+                    "speed_avoid":  2.25,
+                    "speed_parking":  1.5,
+                    "speed_parking_final":  1.45,
+                    "speed_slow":  1.00,
+                    "speed_escape":  0.65,
+                    "max_stop_watchdog_sec":  16.0,
+                    "speed_traffic_near":  1.35,
+                    "speed_traffic_prebrake":  0.35
+                },
+    "parking":  {
+                    "wheel_circumference_cm":  25.0,
+                    "pulses_per_rev":  1000,
+                    "safe_min_depth_cm":  65.0,
+                    "target_depth_cm":  92,
+                    "safe_max_depth_cm":  125.0
+                },
+    "gimbal":  {
+                   "drive_pitch_deg":  0.0,
+                   "traffic_pitch_up_deg":  25.0,
+                   "qr_pitch_deg":  -28.0,
+                   "yaw_center_deg":  0.0,
+                   "qr_yaw_left_deg":  -6,
+                   "qr_yaw_right_deg":  6,
+                   "qr_pitch_left_deg":  -28,
+                   "qr_pitch_right_deg":  -28
+               },
+    "voice":  {
+                  "wav_path":  "assets/cheer.wav",
+                  "expected_text":  "我是×××（学校）×××（队名）的智能车，请为我加油！"
+              },
+    "blackbox":  {
+                     "log_dir":  "blackbox_logs",
+                     "jpeg_quality":  65,
+                     "warn_temp_c":  75.0,
+                     "min_disk_free_gb":  2.0
+                 }
 }

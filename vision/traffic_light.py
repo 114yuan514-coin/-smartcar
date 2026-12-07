@@ -39,10 +39,18 @@ class TrafficLightDetector:
         self.min_red_sec = float(v.get("traffic_min_red_sec", 3.0))
         self.red_off_recover_frames = int(v.get("traffic_red_off_recover_frames", 8))
 
+        # 真实生效的横排三灯无量纲与时序差分 JSON 参数（支持赛场只改 JSON 调参！）
+        self.active_thresh = float(v.get("tl_active_thresh", self.ACTIVE_THRESH))
+        self.dominance_ratio = float(v.get("tl_dominance_ratio", self.DOMINANCE_RATIO))
+        self.temporal_drop_thresh = float(v.get("tl_temporal_drop", self.TEMPORAL_DROP_THRESH))
+        self.temporal_rise_thresh = float(v.get("tl_temporal_rise", self.TEMPORAL_RISE_THRESH))
+
         self.red_l1 = np.array(v["red_hsv_lower1"]) if np is not None else v["red_hsv_lower1"]
         self.red_h1 = np.array(v["red_hsv_upper1"]) if np is not None else v["red_hsv_upper1"]
         self.red_l2 = np.array(v["red_hsv_lower2"]) if np is not None else v["red_hsv_lower2"]
         self.red_h2 = np.array(v["red_hsv_upper2"]) if np is not None else v["red_hsv_upper2"]
+        self.yel_l = np.array(v.get("yellow_hsv_lower", [10, 75, 45])) if np is not None else v.get("yellow_hsv_lower", [10, 75, 45])
+        self.yel_h = np.array(v.get("yellow_hsv_upper", [35, 255, 255])) if np is not None else v.get("yellow_hsv_upper", [35, 255, 255])
         self.green_l = np.array(v["green_hsv_lower"]) if np is not None else v["green_hsv_lower"]
         self.green_h = np.array(v["green_hsv_upper"]) if np is not None else v["green_hsv_upper"]
         self.washed_green_l = np.array([30, 18, 160]) if np is not None else [30, 18, 160]
@@ -68,6 +76,7 @@ class TrafficLightDetector:
         self.red_baseline = None  # {"r_score": float, "g_score": float}
         self.last_gantry_box = None
         self.last_d_over_r = 0.0
+        self.last_lamp_span_px = 0.0
 
     @staticmethod
     def _extract_circles(mask, y_offset: int, min_r: float, max_r: float, small_img: bool):
@@ -99,14 +108,21 @@ class TrafficLightDetector:
         roi = frame[y1:y2, :]
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
+        # 基于 JSON 配置的 HSV 色相段（按 0.65x 放宽明度下限兼容 0.7x 阴天，改 JSON 即刻生效！）
+        r1_lo = np.array([int(self.red_l1[0]), max(55, int(self.red_l1[1] * 0.80)), max(35, int(self.red_l1[2] * 0.65))])
+        r2_lo = np.array([int(self.red_l2[0]), max(55, int(self.red_l2[1] * 0.80)), max(35, int(self.red_l2[2] * 0.65))])
+        y_lo = np.array([max(8, int(self.yel_l[0]) - 8), max(60, int(self.yel_l[1] * 0.80)), max(40, int(self.yel_l[2] * 0.55))])
+        g_lo = np.array([int(self.green_l[0]), max(45, int(self.green_l[1] * 0.60)), max(28, int(self.green_l[2] * 0.55))])
+        g_hi = np.array([max(92, int(self.green_h[0])), int(self.green_h[1]), int(self.green_h[2])])
+
         red_m = cv2.bitwise_or(
-            cv2.inRange(hsv, np.array([0, 75, 38]), np.array([10, 255, 255])),
-            cv2.inRange(hsv, np.array([170, 75, 38]), np.array([179, 255, 255])),
+            cv2.inRange(hsv, r1_lo, self.red_h1),
+            cv2.inRange(hsv, r2_lo, self.red_h2),
         )
-        yel_m = cv2.inRange(hsv, np.array([10, 75, 45]), np.array([34, 255, 255]))
+        yel_m = cv2.inRange(hsv, y_lo, self.yel_h)
         # 绿灯掩码兼顾强光晒白绿灯（允许低饱和 S>=18 且高亮度 V>=160）
         grn_m = cv2.bitwise_or(
-            cv2.inRange(hsv, np.array([35, 50, 28]), np.array([92, 255, 255])),
+            cv2.inRange(hsv, g_lo, g_hi),
             cv2.inRange(hsv, self.washed_green_l, self.washed_green_h),
         )
 
@@ -236,10 +252,19 @@ class TrafficLightDetector:
 
             if name == "LEFT_RED":
                 minor_ch = 0.5 * (g_ch + b_ch)
+                pri_p98 = float(np.percentile(r_ch[self._canon_inner], 98))
             elif name == "MID_YELLOW":
                 minor_ch = b_ch
+                pri_p98 = float(np.percentile(y_ch[self._canon_inner], 98))
             else:
                 minor_ch = 0.5 * (r_ch + b_ch)
+                pri_p98 = float(np.percentile(g_ch[self._canon_inner], 98))
+
+            # 自发光 LED 物理亮度下限守卫：阴天/夕阳暗光下未点亮的暗色灯罩主通道 p98<140，
+            # 绝不可能处于点亮状态，直接清零以防低底色 base_y 放大边缘噪声误报假红灯！
+            if pri_p98 < 140.0:
+                scores[name] = 0.0
+                continue
 
             th_y = cv2.morphologyEx(y_ch, cv2.MORPH_TOPHAT, self._th_kernel)
             th_m = cv2.morphologyEx(minor_ch, cv2.MORPH_TOPHAT, self._th_kernel)
@@ -274,6 +299,8 @@ class TrafficLightDetector:
                 "green_px": 0,
                 "red_score": 0.0,
                 "green_score": 0.0,
+                "lamp_span_px": 0.0,
+                "red_streak": self.red_streak,
                 "mode": "NONE",
             }
 
@@ -288,22 +315,34 @@ class TrafficLightDetector:
         red_px = 0
         green_px = 0
         washed_green_px = 0
+        lamp_span_px = 0.0
         mode = "GANTRY_V7"
 
         if found is not None:
             box, circles, d_over_r = found
             self.last_gantry_box = box
             self.last_d_over_r = d_over_r
+            # 刚性物理测距特征：左红灯到右绿灯圆心的规范化水平像素间距（缩放至 640 基准宽，免疫铝框反光裁切）
+            raw_span = math.hypot(float(circles[2][0]) - float(circles[0][0]), float(circles[2][1]) - float(circles[0][1]))
+            lamp_span_px = round(raw_span * (640.0 / float(max(1, w))), 1)
+            self.last_lamp_span_px = lamp_span_px
             scores = self._compute_circle_scores(frame, circles)
             red_score = scores.get("LEFT_RED", 0.0)
+            yellow_score = scores.get("MID_YELLOW", 0.0)
             green_score = scores.get("RIGHT_GREEN", 0.0)
 
-            is_red = (red_score >= self.ACTIVE_THRESH) and (green_score < red_score * self.DOMINANCE_RATIO)
-            red_extinguished = red_score < self.ACTIVE_THRESH
+            # 同盒共模抑噪：中黄灯赛程常灭，可作为同一灯箱内的实时强光/阴影参考基准，
+            # 防止强反光带或树影边缘横切三盏灭灯时产生共模假红灯！
+            is_red = (
+                (red_score >= self.active_thresh)
+                and (red_score >= yellow_score * 1.35)
+                and (green_score < red_score * self.dominance_ratio)
+            )
+            red_extinguished = red_score < self.active_thresh
             is_green_single = (
                 red_extinguished
-                and (green_score >= self.ACTIVE_THRESH)
-                and (green_score >= red_score * self.DOMINANCE_RATIO)
+                and (green_score >= self.active_thresh)
+                and (green_score >= red_score * self.dominance_ratio)
             )
 
             # 驻车时序差分复核：相对锁存的红灯基线发生 ΔR 骤降 + ΔG 骤升
@@ -312,10 +351,10 @@ class TrafficLightDetector:
                 d_r = red_score - self.red_baseline["r_score"]
                 d_g = green_score - self.red_baseline["g_score"]
                 is_green_temporal = (
-                    d_r <= self.TEMPORAL_DROP_THRESH
-                    and d_g >= self.TEMPORAL_RISE_THRESH
-                    and green_score >= self.ACTIVE_THRESH
-                    and green_score >= red_score * self.DOMINANCE_RATIO
+                    d_r <= self.temporal_drop_thresh
+                    and d_g >= self.temporal_rise_thresh
+                    and green_score >= self.active_thresh
+                    and green_score >= red_score * self.dominance_ratio
                 )
 
             is_green = is_green_single or is_green_temporal
@@ -330,10 +369,13 @@ class TrafficLightDetector:
             red_px = int(round(red_score * 10.0))
             green_px = int(round(green_score * 10.0))
         else:
-            # 2. 兼容兜底：未检出横排三灯时，退回中央灯箱走廊 HSV 统计（兼容单灯/历史测试）
+            # 2. 兼容兜底：未检出横排三灯时，退回中央灯箱走廊的“紧凑圆灯 + 暗外壳环带”校验
+            #    （物理过滤整片红底塑胶跑道、红色横幅与路边绿树，杜绝非红绿灯画面误触发急停！）
             mode = "CORRIDOR_HSV_FALLBACK"
-            roi = frame[0 : h // 2, int(w * 0.30) : int(w * 0.70)]
+            roi = frame[0 : int(h * 0.48), int(w * 0.30) : int(w * 0.70)]
             hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+            v_chan = hsv[:, :, 2]
+            roi_area = float(max(1, roi.shape[0] * roi.shape[1]))
             red_mask = cv2.bitwise_or(
                 cv2.inRange(hsv, self.red_l1, self.red_h1),
                 cv2.inRange(hsv, self.red_l2, self.red_h2),
@@ -341,9 +383,52 @@ class TrafficLightDetector:
             green_mask = cv2.inRange(hsv, self.green_l, self.green_h)
             washed_green_mask = cv2.inRange(hsv, self.washed_green_l, self.washed_green_h)
 
-            red_px = int(cv2.countNonZero(red_mask))
-            green_px = int(cv2.countNonZero(green_mask))
-            washed_green_px = int(cv2.countNonZero(washed_green_mask))
+            def _compact_lamp_px(mask) -> int:
+                # 闭运算弥合强光自发光 LED 中心过曝白芯造成的环状空洞，避免误丢亮起的红/绿灯！
+                closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+                cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                best_px = 0
+                rh_c, rw_c = closed.shape[:2]
+                for cnt in cnts:
+                    area = float(cv2.contourArea(cnt))
+                    if area < max(45.0, self.pixel_thresh * 0.35) or area > 0.14 * roi_area:
+                        continue
+                    bx, by, bw, bh = cv2.boundingRect(cnt)
+                    asp = float(bw) / float(max(1, bh))
+                    if not (0.65 <= asp <= 1.55):
+                        continue
+                    perim = float(cv2.arcLength(cnt, True))
+                    if perim <= 1e-3:
+                        continue
+                    circ = (4.0 * math.pi * area) / (perim * perim)
+                    if circ < 0.48:
+                        continue
+                    # 物理暗灯壳环带校验：真实灯珠嵌在炭黑灯箱内，外环亮度显著低于灯芯
+                    cx_c = bx + bw * 0.5
+                    cy_c = by + bh * 0.5
+                    rad = 0.5 * max(bw, bh)
+                    rx1 = max(0, int(round(cx_c - rad * 1.9)))
+                    ry1 = max(0, int(round(cy_c - rad * 1.9)))
+                    rx2 = min(rw_c, int(round(cx_c + rad * 1.9)))
+                    ry2 = min(rh_c, int(round(cy_c + rad * 1.9)))
+                    patch_v = v_chan[ry1:ry2, rx1:rx2]
+                    if patch_v.size < 16:
+                        continue
+                    yy_p, xx_p = np.ogrid[ry1:ry2, rx1:rx2]
+                    dist2 = (xx_p - cx_c) ** 2 + (yy_p - cy_c) ** 2
+                    ring = (dist2 >= (rad * 1.25) ** 2) & (dist2 <= (rad * 1.90) ** 2)
+                    core = dist2 <= (rad * 0.85) ** 2
+                    if int(np.count_nonzero(ring)) < 12 or int(np.count_nonzero(core)) < 9:
+                        continue
+                    v_ring = float(np.percentile(v_chan[ry1:ry2, rx1:rx2][ring], 50))
+                    v_core = float(np.percentile(v_chan[ry1:ry2, rx1:rx2][core], 75))
+                    if (v_core >= 140.0) and (v_ring < 110.0) and (v_core - v_ring >= 32.0):
+                        best_px = max(best_px, int(round(area)))
+                return best_px
+
+            red_px = _compact_lamp_px(red_mask)
+            green_px = _compact_lamp_px(green_mask)
+            washed_green_px = _compact_lamp_px(washed_green_mask)
 
             is_red = red_px >= self.pixel_thresh and red_px > green_px
             red_extinguished = red_px < self.pixel_thresh * 0.25
@@ -389,5 +474,7 @@ class TrafficLightDetector:
             "green_px": green_px,
             "red_score": red_score,
             "green_score": green_score,
+            "lamp_span_px": lamp_span_px,
+            "red_streak": self.red_streak,
             "mode": mode,
         }

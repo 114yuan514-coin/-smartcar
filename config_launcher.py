@@ -22,10 +22,11 @@ import os
 import sys
 
 from fsm import RacePipelineFSM
-from utils.health import audit_5g_compliance, check_system_health
+from utils.health import audit_5g_compliance, check_system_health, probe_runtime_network_state
 
 
-def validate_config(cfg: dict, project_root: str = ".", strict_real_cloud: bool = False):
+def validate_config(cfg: dict, project_root: str = ".", strict_real_cloud: bool = False,
+                    check_live_net: bool = False):
     errors = []
     warnings = []
 
@@ -46,17 +47,43 @@ def validate_config(cfg: dict, project_root: str = ".", strict_real_cloud: bool 
 
     net = cfg.get("network", {})
     cloud_mode = "real" if strict_real_cloud else net.get("cloud_ip_mode", "simulated")
-    ok_5g, msg_5g = audit_5g_compliance(
-        wifi_on=False,
-        default_dev=net.get("net_interface", "wwan0"),
-        target_ip=net.get("cloud_ip", ""),
-        cloud_ip_mode=cloud_mode,
-        carrier=net.get("carrier", "china_telecom_5g"),
-    )
+    cfg_dev = net.get("net_interface", "wwan0")
+    target_ip = net.get("cloud_ip", "")
+    carrier = net.get("carrier", "china_telecom_5g")
+
+    if check_live_net or strict_real_cloud:
+        net_probe = probe_runtime_network_state(target_ip=target_ip)
+        actual_wifi_on = net_probe["wifi_on"]
+        actual_dev = net_probe["default_dev"] or ("" if net_probe["probed"] else cfg_dev)
+        ok_5g, msg_5g = audit_5g_compliance(
+            wifi_on=actual_wifi_on,
+            default_dev=actual_dev,
+            target_ip=target_ip,
+            cloud_ip_mode=cloud_mode,
+            carrier=carrier,
+            expected_dev=cfg_dev,
+            require_live_probe=(cloud_mode == "real"),
+        )
+        if not net_probe["probed"]:
+            warnings.append(f"实时网卡探测跳过: {net_probe['detail']}")
+        elif actual_wifi_on is None and cloud_mode != "real":
+            warnings.append(f"未能读取本机 Wi-Fi 状态 ({net_probe['detail']})，实车发车前请手动执行 nmcli radio wifi off")
+    else:
+        ok_5g, msg_5g = audit_5g_compliance(
+            wifi_on=None,
+            default_dev=cfg_dev,
+            target_ip=target_ip,
+            cloud_ip_mode=cloud_mode,
+            carrier=carrier,
+            expected_dev=cfg_dev,
+            require_live_probe=False,
+        )
+        warnings.append("当前为离线/仿真安检模式，未实测本机 Wi-Fi 与 5G 路由（实车不加 --sim 启动时将强制实测！）")
+
     if not ok_5g:
         errors.append(msg_5g)
     elif cloud_mode == "simulated":
-        warnings.append(f"当前使用模拟云服务器 IP ({net.get('cloud_ip')})，购买真云服后请更新 network.cloud_ip 并将 cloud_ip_mode 改为 'real'")
+        warnings.append(f"当前使用模拟云服务器 IP ({target_ip})，购买真云服后请更新 network.cloud_ip 并将 cloud_ip_mode 改为 'real'")
 
     slow_s = float(net.get("watchdog_slow_sec", 0.3))
     stop_s = float(net.get("watchdog_stop_sec", 0.8))
@@ -111,11 +138,15 @@ def main():
         cfg = json.load(f)
 
     errors, warnings, msg_5g, health = validate_config(
-        cfg, project_root=project_root, strict_real_cloud=args.strict_real_cloud
+        cfg,
+        project_root=project_root,
+        strict_real_cloud=args.strict_real_cloud,
+        check_live_net=(not args.sim) or args.strict_real_cloud,
     )
 
+    from version import VERSION
     print("=" * 78)
-    print(f"[启动安检门] 配置: {args.cfg} | 场景: {cfg['scene_name']}")
+    print(f"[启动安检门] 版本: {VERSION} | 配置: {args.cfg} | 场景: {cfg['scene_name']}")
     if errors:
         print("[拦截!! 安检未通过，禁止发车]:")
         for e in errors:

@@ -17,15 +17,60 @@ class SyntheticCameraRenderer:
     K_Y = 78.75      # 标定：车头距斑马线 21cm 时 dx=0.45m -> v = 215 + 78.75/0.45 = 390 (精准<30cm停距)
     K_X = 1.94       # 标定：v=350 时半道宽 0.61m -> 160px，左右白线恰在 x=160 & x=480
     CAM_BACK_OFFSET_M = 0.035  # 相对车辆质心的等效相机前向投影偏置 (pt_s - bumper_s + 0.24)
+    GIMBAL_F_PX = 420.0
+    GIMBAL_CAM_Z_M = 0.215
+    GIMBAL_CAM_X_M = 0.04
 
-    def _project(self, world, pt_s: float, pt_d: float):
+    def __init__(self):
+        self.last_gimbal_lamps = None
+        self.last_gimbal_qr_box = None
+        # 预计算 120° 广角轻度桶形畸变 remap 查表（仅在 domain_rand=True 时启用，<0.5ms/帧）
+        yy, xx = np.mgrid[0 : self.IMG_H, 0 : self.IMG_W].astype(np.float32)
+        cx, cy = self.IMG_W * 0.5, self.IMG_H * 0.5
+        nx = (xx - cx) / cx
+        ny = (yy - cy) / cy
+        r2 = nx * nx + ny * ny
+        # k1 = -0.075 模拟真实 120° USB 镜头轻微桶形畸变（外沿略向内收，不破坏核心视场）
+        scale = 1.0 + 0.075 * r2
+        self._barrel_map_x = (nx * scale * cx + cx).astype(np.float32)
+        self._barrel_map_y = (ny * scale * cy + cy).astype(np.float32)
+
+    @staticmethod
+    def _integrate_curve_shift(world, s0: float, s1: float) -> float:
+        """沿赛道里程 [s0, s1] 分段积分曲率得到平滑横向偏移，彻底消除进出弯瞬跳。"""
+        dist = s1 - s0
+        if abs(dist) < 1e-4:
+            return 0.0
+        step = 0.20
+        n = max(1, int(math.ceil(abs(dist) / step)))
+        ds = dist / n
+        heading = 0.0
+        lat = 0.0
+        s = s0
+        for _ in range(n):
+            k = world.curvature_at(s + 0.5 * ds)
+            lat += (heading + 0.5 * k * ds) * ds
+            heading += k * ds
+            s += ds
+        return lat
+
+    @staticmethod
+    def _bump_horizon_shift(world) -> int:
+        if not getattr(world, "domain_rand", False):
+            return 0
+        t = float(getattr(world.referee, "sim_time", 0.0))
+        v = abs(float(getattr(world.car, "v", 0.0)))
+        amp = min(1.0, 0.35 + v * 0.45)
+        return int(round(amp * (6.0 * math.sin(t * 5.3 + world.seed * 0.1) + 3.5 * math.sin(t * 13.7))))
+
+    def _project(self, world, pt_s: float, pt_d: float, horizon_shift: int = 0):
         """将赛道坐标 (pt_s, pt_d) 透视投影到前摄像素 (u, v)，不可见返回 None。"""
         car = world.car
         dx = pt_s - car.s + self.CAM_BACK_OFFSET_M
         if dx <= 0.16 or dx > 7.0:
             return None
-        # 考虑前方弯道曲率引起的道路横向偏移
-        curve_shift = 0.5 * world.curvature_at(car.s) * (dx ** 2)
+        # 分段积分前方弯道曲率引起的道路横向偏移（平滑跨越弯道起止点）
+        curve_shift = self._integrate_curve_shift(world, car.s, pt_s)
         dy = (pt_d + curve_shift) - car.d
 
         cos_p = math.cos(car.psi)
@@ -35,30 +80,106 @@ class SyntheticCameraRenderer:
         if x_cam <= 0.16:
             return None
 
-        v = self.Y_HORIZON + self.K_Y / x_cam
-        if v < self.Y_HORIZON + 2 or v > self.IMG_H + 140:
+        y_hor = self.Y_HORIZON + horizon_shift
+        v = y_hor + self.K_Y / x_cam
+        if v < y_hor + 2 or v > self.IMG_H + 140:
             return None
-        u = (self.IMG_W // 2) + y_cam * (v - self.Y_HORIZON) * self.K_X
+        u = (self.IMG_W // 2) + y_cam * (v - y_hor) * self.K_X
         return int(round(u)), int(round(v)), x_cam
 
-    def _apply_lighting(self, img, lighting: str):
+    def _project_gimbal_3d(self, world, pt_s: float, pt_d: float, pt_z: float,
+                           pitch_deg: float, horizon_shift: int = 0):
+        """云台副摄真 3D 针孔透视投影：(pt_s, pt_d, pt_z) -> (u, v, depth_m)。"""
+        car = world.car
+        dx = pt_s - (car.s + self.GIMBAL_CAM_X_M)
+        curve_shift = self._integrate_curve_shift(world, car.s, pt_s)
+        dy = (pt_d + curve_shift) - car.d
+
+        cos_p = math.cos(car.psi)
+        sin_p = math.sin(car.psi)
+        x_c = dx * cos_p + dy * sin_p
+        y_c = -dx * sin_p + dy * cos_p
+        z_c = pt_z - self.GIMBAL_CAM_Z_M
+
+        pitch = math.radians(pitch_deg)
+        cp = math.cos(pitch)
+        sp = math.sin(pitch)
+        depth = x_c * cp + z_c * sp
+        up_cam = -x_c * sp + z_c * cp
+        if depth <= 0.12:
+            return None
+
+        u = (self.IMG_W * 0.5) + self.GIMBAL_F_PX * (y_c / depth)
+        v = (self.IMG_H * 0.5) - self.GIMBAL_F_PX * (up_cam / depth) + horizon_shift
+        return int(round(u)), int(round(v)), depth
+
+    def _apply_domain_randomization(self, img, world, is_gimbal: bool = False):
+        """
+        室外 Sim-to-Real 域随机化退化层（仅在 world.domain_rand=True 时启用）：
+          1. 斑驳不规则树影（左/右半道明暗割裂，专门考验左右分侧相对白度循迹）；
+          2. 室外色温白平衡漂移；
+          3. 轻度 120° 广角桶形畸变；
+          4. 车速相关轻微运动模糊。
+        """
+        if not getattr(world, "domain_rand", False):
+            return img
+        out = img.astype(np.float32)
+        h, w = out.shape[:2]
+
+        # 1. 地面斑驳树影（随里程 s 移动的斜向暗影带，亮度降至 0.52x，考验抗半阴半阳！）
+        if not is_gimbal:
+            phase = int(round((world.car.s * 38.0 + world.seed * 7) % w))
+            y_start = max(0, min(h - 1, self.Y_HORIZON - 8))
+            yy, xx = np.mgrid[y_start:h, 0:w]
+            # 斜向斑驳阴影：覆盖赛道左半或右半的一段不规则带状树影
+            wave = np.sin((xx + 0.55 * yy + phase) * 0.017) + 0.45 * np.cos((xx * 0.029 - yy * 0.021))
+            shadow_mask = wave > 0.52
+            out[y_start:h, :][shadow_mask] *= 0.54
+
+        # 2. 白平衡色温漂移（基于 seed 固定整场偏移，±7%）
+        seed_f = float(getattr(world, "seed", 2026))
+        g_b = 1.0 + 0.06 * math.sin(seed_f * 1.13)
+        g_g = 1.0 + 0.03 * math.cos(seed_f * 0.77)
+        g_r = 1.0 - 0.05 * math.sin(seed_f * 1.13)
+        out[:, :, 0] *= g_b
+        out[:, :, 1] *= g_g
+        out[:, :, 2] *= g_r
+
+        res = np.clip(out, 0, 255).astype(np.uint8)
+
+        # 3. 轻度 120° 桶形畸变（仅前摄广角）
+        if not is_gimbal:
+            res = cv2.remap(res, self._barrel_map_x, self._barrel_map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+        # 4. 高速轻微运动模糊
+        if abs(getattr(world.car, "v", 0.0)) > 1.35:
+            res = cv2.GaussianBlur(res, (3, 3), 0.6)
+        return res
+
+    def _apply_lighting(self, img, lighting: str, is_gimbal: bool = False):
         """模拟正午晴天 / 阴天树荫 / 斜逆光强反光三种室外光照环境。"""
         if lighting == "cloudy":
             out = (img.astype(np.float32) * 0.80).clip(0, 255).astype(np.uint8)
             return out
         if lighting == "glare":
             out = img.astype(np.float32)
-            # 模拟正午斜逆光路面镜面泛白（只加在地面，考验 config_glare.json 高阈值！）
-            out[245:315, 180:460] = np.clip(out[245:315, 180:460] + 45.0, 0, 255)
+            if is_gimbal:
+                # 仰角云台画面模拟正午逆光整幅大气眩光泛白（绝不把路面矩形反光块贴到半空灯箱上！）
+                out = np.clip(out * 1.06 + 14.0, 0, 255)
+            else:
+                # 模拟正午斜逆光路面镜面泛白（只加在地面，考验 config_glare.json 高阈值！）
+                out[245:315, 180:460] = np.clip(out[245:315, 180:460] + 45.0, 0, 255)
             return out.astype(np.uint8)
         return img
 
     def render_front(self, world) -> np.ndarray:
         """渲染前视摄像头 640x480 BGR 画面（含白线/隔壁道/蓝挡板/斑马线/反色锥桶/黄胶带停车区）。"""
         frame = np.zeros((self.IMG_H, self.IMG_W, 3), dtype=np.uint8)
+        h_shift = self._bump_horizon_shift(world)
+        y_hor = max(180, min(250, self.Y_HORIZON + h_shift))
 
         # 1. 天空与跑道底色
-        frame[0 : self.Y_HORIZON, :] = (210, 200, 190)
+        frame[0:y_hor, :] = (210, 200, 190)
         frame[0:55, :] = (232, 182, 122)  # 顶部蓝天（考验蓝挡板 ROI 不切到最顶）
         if world.track_color == "red":
             track_bgr = (55, 65, 165)     # 砖红塑胶跑道
@@ -66,7 +187,7 @@ class SyntheticCameraRenderer:
         else:
             track_bgr = (195, 115, 35)    # 蓝色塑胶跑道
             cone_bgr = (20, 30, 230)      # 反色：红色 8cm 锥桶
-        frame[self.Y_HORIZON : self.IMG_H, :] = track_bgr
+        frame[y_hor : self.IMG_H, :] = track_bgr
 
         car = world.car
 
@@ -81,7 +202,7 @@ class SyntheticCameraRenderer:
         for lat_d, thickness in lane_offsets:
             pts = []
             for ps in s_samples:
-                proj = self._project(world, ps, lat_d)
+                proj = self._project(world, ps, lat_d, horizon_shift=h_shift)
                 if proj is not None:
                     pts.append((proj[0], proj[1]))
             for i in range(len(pts) - 1):
@@ -90,8 +211,8 @@ class SyntheticCameraRenderer:
         # 3. 2 号程序切换区黄框（s = 5.0 ~ 6.6m）
         if car.s < world.zone2_end + 0.5:
             for ps in (world.zone2_start, world.zone2_end):
-                p1 = self._project(world, ps, -world.lane_half_width)
-                p2 = self._project(world, ps, +world.lane_half_width)
+                p1 = self._project(world, ps, -world.lane_half_width, horizon_shift=h_shift)
+                p2 = self._project(world, ps, +world.lane_half_width, horizon_shift=h_shift)
                 if p1 and p2:
                     cv2.line(frame, (p1[0], p1[1]), (p2[0], p2[1]), (20, 225, 240), 10)
 
@@ -100,10 +221,10 @@ class SyntheticCameraRenderer:
             stripe_centers = [-0.48, -0.32, -0.16, 0.00, +0.16, +0.32, +0.48]
             half_sw = 0.040
             for sc in stripe_centers:
-                p_fl = self._project(world, world.zebra_start, sc - half_sw)
-                p_fr = self._project(world, world.zebra_start, sc + half_sw)
-                p_bl = self._project(world, world.zebra_end, sc - half_sw)
-                p_br = self._project(world, world.zebra_end, sc + half_sw)
+                p_fl = self._project(world, world.zebra_start, sc - half_sw, horizon_shift=h_shift)
+                p_fr = self._project(world, world.zebra_start, sc + half_sw, horizon_shift=h_shift)
+                p_bl = self._project(world, world.zebra_end, sc - half_sw, horizon_shift=h_shift)
+                p_br = self._project(world, world.zebra_end, sc + half_sw, horizon_shift=h_shift)
                 if p_fl and p_fr and p_bl and p_br:
                     poly = np.array([
                         [p_fl[0], p_fl[1]],
@@ -116,11 +237,11 @@ class SyntheticCameraRenderer:
         # 4.5 赛道旁随机干扰项投影渲染（真实投射进前摄像素，考验本道走廊抗干扰过滤！）
         dist_draw = []
         for item in getattr(world, "distractors", []):
-            proj = self._project(world, item["s"], item["d"])
+            proj = self._project(world, item["s"], item["d"], horizon_shift=h_shift)
             if proj is not None:
                 dist_draw.append((proj[2], proj[0], proj[1], item))
         for x_cam, u, v_bot, item in sorted(dist_draw, reverse=True):
-            if not (-60 <= u <= self.IMG_W + 60 and 220 <= v_bot <= 475):
+            if not (-60 <= u <= self.IMG_W + 60 and 210 <= v_bot <= 475):
                 continue
             kind = item["kind"]
             if kind == "neighbor_cone":
@@ -163,12 +284,12 @@ class SyntheticCameraRenderer:
         # 5. 8cm 反色双锥桶（从远到近绘制，保证近处遮挡远处）
         cone_draw = []
         for cs, cd in world.cones:
-            proj = self._project(world, cs, cd)
+            proj = self._project(world, cs, cd, horizon_shift=h_shift)
             if proj is not None:
                 cone_draw.append((proj[2], proj[0], proj[1]))
         for x_cam, u, v_bot in sorted(cone_draw, reverse=True):
-            if 225 <= v_bot <= 462:
-                h_px = max(20, min(54, int(36.0 / max(x_cam, 0.35))))
+            if 215 <= v_bot <= 465:
+                h_px = max(20, min(58, int(36.0 / max(x_cam, 0.35))))
                 w_px = max(18, int(h_px * 0.90))
                 pts = np.array([
                     [u, v_bot - h_px],
@@ -180,10 +301,10 @@ class SyntheticCameraRenderer:
         # 6. 4 号黄色胶带停车区 + 随机左/右半格 40x50cm 蓝色挡板
         if car.s >= world.parking_start - 5.0:
             # 入口横向黄色胶带（宽带确保黄像素 >= 1500）
-            p_el1 = self._project(world, world.parking_start, -world.lane_half_width)
-            p_er1 = self._project(world, world.parking_start, +world.lane_half_width)
-            p_el2 = self._project(world, world.parking_start + 0.16, -world.lane_half_width)
-            p_er2 = self._project(world, world.parking_start + 0.16, +world.lane_half_width)
+            p_el1 = self._project(world, world.parking_start, -world.lane_half_width, horizon_shift=h_shift)
+            p_er1 = self._project(world, world.parking_start, +world.lane_half_width, horizon_shift=h_shift)
+            p_el2 = self._project(world, world.parking_start + 0.16, -world.lane_half_width, horizon_shift=h_shift)
+            p_er2 = self._project(world, world.parking_start + 0.16, +world.lane_half_width, horizon_shift=h_shift)
             if p_el1 and p_er1 and p_el2 and p_er2:
                 poly = np.array([
                     [p_el1[0], p_el1[1]],
@@ -194,8 +315,8 @@ class SyntheticCameraRenderer:
                 cv2.fillPoly(frame, [poly], (20, 225, 240))
 
             # 中间分隔竖向黄胶带
-            p_m1 = self._project(world, world.parking_start, 0.0)
-            p_m2 = self._project(world, world.parking_end, 0.0)
+            p_m1 = self._project(world, world.parking_start, 0.0, horizon_shift=h_shift)
+            p_m2 = self._project(world, world.parking_end, 0.0, horizon_shift=h_shift)
             if p_m1 and p_m2:
                 cv2.line(frame, (p_m1[0], p_m1[1]), (p_m2[0], p_m2[1]), (20, 225, 240), 10)
 
@@ -204,10 +325,10 @@ class SyntheticCameraRenderer:
                 b_l, b_r = -0.54, -0.06
             else:
                 b_l, b_r = +0.06, +0.54
-            pb_fl = self._project(world, world.parking_start + 0.08, b_l)
-            pb_fr = self._project(world, world.parking_start + 0.08, b_r)
-            pb_l = self._project(world, world.parking_start + 0.35, b_l)
-            pb_r = self._project(world, world.parking_start + 0.35, b_r)
+            pb_fl = self._project(world, world.parking_start + 0.08, b_l, horizon_shift=h_shift)
+            pb_fr = self._project(world, world.parking_start + 0.08, b_r, horizon_shift=h_shift)
+            pb_l = self._project(world, world.parking_start + 0.35, b_l, horizon_shift=h_shift)
+            pb_r = self._project(world, world.parking_start + 0.35, b_r, horizon_shift=h_shift)
             if pb_fl and pb_fr and pb_l and pb_r:
                 flap = np.array([
                     [pb_fl[0], pb_fl[1]],
@@ -228,19 +349,27 @@ class SyntheticCameraRenderer:
         if world.board_active:
             cv2.rectangle(frame, (95, 40), (545, 435), (220, 95, 20), -1)
 
-        return self._apply_lighting(frame, world.lighting)
+        out = self._apply_lighting(frame, world.lighting)
+        return self._apply_domain_randomization(out, world, is_gimbal=False)
 
     def render_gimbal(self, world, pitch_deg: float, stage: str) -> np.ndarray:
         """
-        渲染云台副摄像头 640x480 BGR 画面：
-          - 抬头 (pitch >= 15°)：拍到 40cm 高度深色红绿灯灯箱 + 干扰绿树叶；
-          - 低头 (pitch <= -15°)：4 号停车区拍到清晰收款二维码。
+        真 3D 透视投影云台副摄像头 640x480 BGR 画面（受 car.s / car.d / car.psi / pitch_deg 真实驱动！）：
+          - 抬头 (pitch >= 15°)：透视投影横排三灯铝型材龙门架 (z=0.90m, 间距 21.8cm, 半径 6.8cm)；
+          - 低头 (pitch <= -15°)：透视投影 4 号停车区对应空位前方的收款二维码立牌。
         """
         frame = np.zeros((self.IMG_H, self.IMG_W, 3), dtype=np.uint8)
-        frame[0:260, :] = (210, 200, 190)
-        frame[260:480, :] = (55, 65, 165) if world.track_color == "red" else (195, 115, 35)
+        h_shift = self._bump_horizon_shift(world)
+        # 地平线随云台俯仰真实上下移动：pitch>0 抬头时地平线下移，pitch<0 低头时地平线上移
+        y_hor = int(round(self.IMG_H * 0.5 + self.GIMBAL_F_PX * math.tan(math.radians(pitch_deg)) + h_shift))
+        y_hor_c = max(0, min(self.IMG_H, y_hor))
+        frame[0:y_hor_c, :] = (210, 200, 190)
+        frame[y_hor_c : self.IMG_H, :] = (55, 65, 165) if world.track_color == "red" else (195, 115, 35)
 
-        # 干扰项：左右两侧绿树叶与赛事红横幅（foliage_banners/chaos 组下大幅加重，检验中央灯箱走廊过滤！）
+        self.last_gimbal_lamps = None
+        self.last_gimbal_qr_box = None
+
+        # 干扰项：左右两侧绿树叶与赛事红横幅（foliage_banners/chaos 组下加重，检验三圆几何定位抗干扰！）
         cv2.circle(frame, (55, 70), 10, (40, 165, 40), -1)
         if getattr(world, "distractor_group", "none") in ("foliage_banners", "chaos"):
             cv2.circle(frame, (80, 95), 42, (38, 195, 42), -1)
@@ -248,74 +377,125 @@ class SyntheticCameraRenderer:
             cv2.rectangle(frame, (15, 130), (145, 185), (20, 25, 235), -1)
             cv2.rectangle(frame, (505, 125), (625, 180), (20, 25, 235), -1)
 
-        # 1. 真实赛场同款横排三灯铝型材龙门架 (左红 | 中黄 | 右绿，含彩色塑料灯罩与离散 LED 亮珠)
+        # 1. 真 3D 透视投影横排三灯铝型材龙门架 (左红 d=-0.218m | 中黄 d=0 | 右绿 d=+0.218m, z=0.90m)
         dist_tl = world.traffic_light_s - world.car.s
-        if 0.0 <= dist_tl <= 4.5 and pitch_deg >= 15.0:
-            # 铝型材门架横梁与立柱 + 右侧黑红电池盒
-            cv2.rectangle(frame, (118, 148), (522, 160), (205, 210, 215), -1)
-            cv2.rectangle(frame, (118, 148), (130, 320), (190, 195, 200), -1)
-            cv2.rectangle(frame, (510, 148), (522, 320), (190, 195, 200), -1)
-            cv2.rectangle(frame, (466, 134), (498, 148), (32, 32, 36), -1)
-            cv2.rectangle(frame, (478, 134), (486, 148), (35, 35, 210), -1)
+        if 0.20 <= dist_tl <= 4.8:
+            z_lamp = 0.90
+            lamp_d_off = 0.218
+            lamp_r_m = 0.068
+            p_r = self._project_gimbal_3d(world, world.traffic_light_s, -lamp_d_off, z_lamp, pitch_deg, h_shift)
+            p_y = self._project_gimbal_3d(world, world.traffic_light_s, 0.0, z_lamp, pitch_deg, h_shift)
+            p_g = self._project_gimbal_3d(world, world.traffic_light_s, +lamp_d_off, z_lamp, pitch_deg, h_shift)
+            p_bar_l = self._project_gimbal_3d(world, world.traffic_light_s, -0.58, z_lamp - 0.11, pitch_deg, h_shift)
+            p_bar_r = self._project_gimbal_3d(world, world.traffic_light_s, +0.58, z_lamp - 0.11, pitch_deg, h_shift)
+            p_leg_l = self._project_gimbal_3d(world, world.traffic_light_s, -0.58, 0.0, pitch_deg, h_shift)
+            p_leg_r = self._project_gimbal_3d(world, world.traffic_light_s, +0.58, 0.0, pitch_deg, h_shift)
 
-            # 3:1 炭黑三灯横排灯箱 (w=270, h=90, 圆心距/半径 d/r = 90/28 = 3.21)
-            cv2.rectangle(frame, (185, 58), (455, 148), (28, 30, 32), -1)
-            cv2.rectangle(frame, (185, 58), (455, 148), (135, 140, 145), 2)
+            if p_r and p_y and p_g:
+                r_lamp = max(5, min(60, int(round(self.GIMBAL_F_PX * lamp_r_m / max(0.25, p_y[2])))))
+                # 仅当灯箱大致落入画面内时绘制
+                if -r_lamp <= p_y[1] <= self.IMG_H + r_lamp and -120 <= p_y[0] <= self.IMG_W + 120:
+                    centers = [(p_r[0], p_r[1]), (p_y[0], p_y[1]), (p_g[0], p_g[1])]
+                    self.last_gimbal_lamps = (centers, r_lamp)
 
-            centers = [(230, 103), (320, 103), (410, 103)]
-            r_lamp = 28
+                    # 铝型材龙门架横梁与双立柱 + 右侧黑红电池盒
+                    bar_t = max(4, r_lamp // 2)
+                    if p_bar_l and p_bar_r:
+                        cv2.line(frame, (p_bar_l[0], p_bar_l[1]), (p_bar_r[0], p_bar_r[1]), (205, 210, 215), bar_t)
+                        if p_leg_l:
+                            cv2.line(frame, (p_bar_l[0], p_bar_l[1]), (p_leg_l[0], p_leg_l[1]), (190, 195, 200), bar_t)
+                        if p_leg_r:
+                            cv2.line(frame, (p_bar_r[0], p_bar_r[1]), (p_leg_r[0], p_leg_r[1]), (190, 195, 200), bar_t)
 
-            def _draw_led_matrix(cx, cy, bead_col):
-                cv2.circle(frame, (cx, cy), 2, bead_col, -1)
-                for ring_r, count in ((10, 6), (19, 12)):
-                    for k in range(count):
-                        ang = (2.0 * math.pi * k) / count
-                        bx = int(round(cx + ring_r * math.cos(ang)))
-                        by = int(round(cy + ring_r * math.sin(ang)))
-                        cv2.circle(frame, (bx, by), 2, bead_col, -1)
+                    # 3:1 炭黑三灯横排灯箱（随透视真实缩放偏移）
+                    pad_x = int(round(r_lamp * 1.60))
+                    pad_y = int(round(r_lamp * 1.55))
+                    bx1 = min(p_r[0], p_g[0]) - pad_x
+                    bx2 = max(p_r[0], p_g[0]) + pad_x
+                    by1 = min(p_r[1], p_y[1], p_g[1]) - pad_y
+                    by2 = max(p_r[1], p_y[1], p_g[1]) + pad_y
+                    cv2.rectangle(frame, (bx1, by1), (bx2, by2), (28, 30, 32), -1)
+                    cv2.rectangle(frame, (bx1, by1), (bx2, by2), (135, 140, 145), 2)
 
-            # 即使熄灭也保留真实赛场“太阳晒彩色塑料灯罩”底色，检验无量纲 LED 亮珠提取器不误报！
-            red_on = (world.traffic_state == "RED")
-            grn_on = (world.traffic_state == "GREEN")
-            washed_g = bool(getattr(world, "glare_washed_green", False))
+                    # 电池盒紧贴灯箱右侧
+                    bat_w = max(10, int(round(r_lamp * 1.1)))
+                    bat_h = max(6, int(round(r_lamp * 0.5)))
+                    cv2.rectangle(frame, (bx2 + 4, by2 - bat_h), (bx2 + 4 + bat_w, by2), (32, 32, 36), -1)
+                    cv2.rectangle(frame, (bx2 + 4 + bat_w // 3, by2 - bat_h), (bx2 + 4 + (2 * bat_w) // 3, by2), (35, 35, 210), -1)
 
-            # 左红灯
-            cv2.circle(frame, centers[0], r_lamp, (24, 24, 225) if red_on else (28, 28, 155), -1)
-            if red_on:
-                _draw_led_matrix(centers[0][0], centers[0][1], (188, 188, 255))
+                    def _draw_led_matrix(cx, cy, r_px, bead_col):
+                        bead_r = max(1, int(round(r_px * 0.08)))
+                        cv2.circle(frame, (cx, cy), bead_r, bead_col, -1)
+                        for ring_frac, count in ((0.36, 6), (0.68, 12)):
+                            ring_r = r_px * ring_frac
+                            for k in range(count):
+                                ang = (2.0 * math.pi * k) / count
+                                bx = int(round(cx + ring_r * math.cos(ang)))
+                                by = int(round(cy + ring_r * math.sin(ang)))
+                                cv2.circle(frame, (bx, by), bead_r, bead_col, -1)
 
-            # 中黄灯（琥珀塑料罩，常灭）
-            cv2.circle(frame, centers[1], r_lamp, (22, 142, 205), -1)
+                    red_on = (world.traffic_state == "RED")
+                    grn_on = (world.traffic_state == "GREEN")
+                    washed_g = bool(getattr(world, "glare_washed_green", False))
 
-            # 右绿灯（支持正午强光晒白泛白绿灯故障注入）
-            if grn_on:
-                if washed_g:
-                    cv2.circle(frame, centers[2], r_lamp, (195, 245, 200), -1)
-                    _draw_led_matrix(centers[2][0], centers[2][1], (222, 255, 226))
-                else:
-                    cv2.circle(frame, centers[2], r_lamp, (30, 155, 34), -1)
-                    _draw_led_matrix(centers[2][0], centers[2][1], (190, 255, 198))
-            else:
-                cv2.circle(frame, centers[2], r_lamp, (26, 112, 28), -1)
+                    # 左红灯
+                    cv2.circle(frame, centers[0], r_lamp, (24, 24, 225) if red_on else (28, 28, 155), -1)
+                    if red_on:
+                        _draw_led_matrix(centers[0][0], centers[0][1], r_lamp, (188, 188, 255))
 
-            for cx, cy in centers:
-                cv2.circle(frame, (cx, cy), r_lamp + 2, (16, 18, 20), 3)
+                    # 中黄灯（琥珀塑料罩，常灭）
+                    cv2.circle(frame, centers[1], r_lamp, (22, 142, 205), -1)
 
-        # 2. 4 号停车区收款二维码（进 FINISH 云台下俯）
-        if stage == "STAGE_6_FINISH" and pitch_deg <= -15.0:
-            cv2.rectangle(frame, (220, 140), (420, 340), (245, 245, 245), -1)
-            # 绘制标准二维码定位回字纹 + 码阵
-            for ox, oy in [(235, 155), (365, 155), (235, 285)]:
-                cv2.rectangle(frame, (ox, oy), (ox + 40, oy + 40), (15, 15, 15), -1)
-                cv2.rectangle(frame, (ox + 7, oy + 7), (ox + 33, oy + 33), (245, 245, 245), -1)
-                cv2.rectangle(frame, (ox + 14, oy + 14), (ox + 26, oy + 26), (15, 15, 15), -1)
-            for gx in range(290, 360, 14):
-                for gy in range(210, 315, 14):
-                    if (gx + gy) % 28 == 0:
-                        cv2.rectangle(frame, (gx, gy), (gx + 10, gy + 10), (15, 15, 15), -1)
-            cv2.putText(frame, "QR 0.01 RMB OK", (238, 365), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 220, 0), 2)
+                    # 右绿灯（支持正午强光晒白泛白绿灯故障注入）
+                    if grn_on:
+                        if washed_g:
+                            cv2.circle(frame, centers[2], r_lamp, (195, 245, 200), -1)
+                            _draw_led_matrix(centers[2][0], centers[2][1], r_lamp, (222, 255, 226))
+                        else:
+                            cv2.circle(frame, centers[2], r_lamp, (30, 155, 34), -1)
+                            _draw_led_matrix(centers[2][0], centers[2][1], r_lamp, (190, 255, 198))
+                    else:
+                        cv2.circle(frame, centers[2], r_lamp, (26, 112, 28), -1)
 
-        return self._apply_lighting(frame, world.lighting)
+                    for cx, cy in centers:
+                        cv2.circle(frame, (cx, cy), r_lamp + 2, (16, 18, 20), max(2, r_lamp // 10))
+
+        # 2. 真 3D 透视投影 4 号停车区收款二维码（立于开放车位前方地面，随停车位置与云台下俯角真实成像）
+        if world.car.s >= world.parking_start - 0.5 and pitch_deg <= -12.0:
+            qr_s = world.parking_start + 1.48
+            qr_d = +0.30 if world.open_slot == "RIGHT" else -0.30
+            p_qr = self._project_gimbal_3d(world, qr_s, qr_d, 0.03, pitch_deg, h_shift)
+            if p_qr is not None:
+                qu, qv, qdepth = p_qr
+                half_px = max(32, min(140, int(round(self.GIMBAL_F_PX * 0.115 / max(0.20, qdepth)))))
+                qx1, qy1 = qu - half_px, qv - half_px
+                qx2, qy2 = qu + half_px, qv + half_px
+                if qx2 > 20 and qx1 < self.IMG_W - 20 and qy2 > 20 and qy1 < self.IMG_H - 20:
+                    self.last_gimbal_qr_box = (qx1, qy1, qx2, qy2)
+                    cv2.rectangle(frame, (qx1, qy1), (qx2, qy2), (245, 245, 245), -1)
+                    sz = qx2 - qx1
+                    pad = max(4, int(round(sz * 0.075)))
+                    find_sz = max(12, int(round(sz * 0.20)))
+                    for ox, oy in [
+                        (qx1 + pad, qy1 + pad),
+                        (qx2 - pad - find_sz, qy1 + pad),
+                        (qx1 + pad, qy2 - pad - find_sz),
+                    ]:
+                        cv2.rectangle(frame, (ox, oy), (ox + find_sz, oy + find_sz), (15, 15, 15), -1)
+                        in1 = max(2, find_sz // 6)
+                        in2 = max(4, find_sz // 3)
+                        cv2.rectangle(frame, (ox + in1, oy + in1), (ox + find_sz - in1, oy + find_sz - in1), (245, 245, 245), -1)
+                        cv2.rectangle(frame, (ox + in2, oy + in2), (ox + find_sz - in2, oy + find_sz - in2), (15, 15, 15), -1)
+                    cell = max(4, sz // 14)
+                    for gx in range(qx1 + int(sz * 0.34), qx2 - int(sz * 0.14), cell):
+                        for gy in range(qy1 + int(sz * 0.34), qy2 - int(sz * 0.14), cell):
+                            if ((gx // cell) + (gy // cell)) % 2 == 0:
+                                cv2.rectangle(frame, (gx, gy), (gx + cell - 2, gy + cell - 2), (15, 15, 15), -1)
+                    cv2.putText(frame, "QR 0.01 RMB OK", (max(6, qx1 + 8), min(self.IMG_H - 10, qy2 + 22)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 220, 0), 2)
+
+        out = self._apply_lighting(frame, world.lighting, is_gimbal=True)
+        return self._apply_domain_randomization(out, world, is_gimbal=True)
 
     def render_dashboard(self, world, front_frame, gimbal_frame, stage: str,
                          speed: float, steer: float, video_profile: str) -> np.ndarray:
@@ -329,6 +509,8 @@ class SyntheticCameraRenderer:
             traffic_dist_m=world.traffic_light_s - world.car.s,
             gimbal_pitch=25.0 if stage == "STAGE_3_TRAFFIC" else (-28.0 if stage == "STAGE_6_FINISH" else 0.0),
             stage=stage,
+            lamp_circles=self.last_gimbal_lamps,
+            qr_box=self.last_gimbal_qr_box,
         )
         canvas = np.full((480, 1120, 3), 26, dtype=np.uint8)
         canvas[0:480, 0:640] = front_vis

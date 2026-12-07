@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>smartcar_2026 Pro · 实时 3D 无人车仿真与 5G 遥控驾驶舱</title>
+  <title>smartcar_2026 __SMARTCAR_VERSION__ · 实时 3D 无人车仿真与 5G 遥控驾驶舱</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { background: #0c1118; color: #e8eef7; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; overflow: hidden; user-select: none; }
@@ -32,6 +32,7 @@
     #hud-top { top: 60px; left: 14px; width: 390px; }
     #hud-title { font-size: 14.5px; font-weight: 700; color: #7cc4ff; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center; }
     .badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #1c3554; color: #7ee787; border: 1px solid #2d6a4f; }
+    .badge.ver { background: #1d2f52; color: #7cc4ff; border: 1px solid #4a90e2; font-family: Consolas, monospace; font-weight: 700; }
     .badge.warn { background: #4a3210; color: #ffd166; border-color: #b07d24; }
     .badge.danger { background: #4f181c; color: #ff7b7b; border-color: #c0392b; }
 
@@ -101,6 +102,7 @@
 
   <!-- 顶部 7 关实时进度条 -->
   <div id="stage-bar" class="panel">
+    <span class="badge ver" id="ver-bar-pill">__SMARTCAR_VERSION__</span>
     <span class="st-pill" id="stp-0">1. 5G遥控进框</span>
     <span class="st-pill" id="stp-1">2. 蓝挡板发车</span>
     <span class="st-pill" id="stp-2">3. 斑马线10s</span>
@@ -113,7 +115,7 @@
   <!-- 左上：遥测与裁判计分 -->
   <div id="hud-top" class="panel">
     <div id="hud-title">
-      <span>XT-NetRC · 2026 实时 3D 仿真 Pro</span>
+      <span>XT-NetRC · 3D 仿真 <span id="ver-badge" class="badge ver" style="margin-left:4px;">__SMARTCAR_VERSION__</span></span>
       <span id="wd-badge" class="badge">NORMAL</span>
     </div>
     <div style="font-size:11.5px;color:#a9bfd8;" id="scene-sub">加载场景中...</div>
@@ -158,15 +160,22 @@
       <button id="btn-fov" class="active" onclick="toggleFovVis()">视锥/轨迹</button>
     </div>
 
-    <div class="sec-label">赛道工况 &amp; 两轮博弈速度档 / 极端故障注入</div>
+    <div class="sec-label">速度档 &amp; 赛道底色（可与下方光照/故障任意自由组合！）</div>
     <div class="btn-row">
-      <button id="pre-sunny" class="active" onclick="sendCtrl({action:'set_preset', preset:'sunny'})">一轮保底·红道(~28s)</button>
-      <button id="pre-cloudy" onclick="sendCtrl({action:'set_preset', preset:'cloudy'})">一轮保底·蓝道(~28s)</button>
-      <button id="pre-glare" onclick="sendCtrl({action:'set_preset', preset:'glare'})">强逆光</button>
-      <button id="pre-sprint_sunny" class="success" onclick="sendCtrl({action:'set_preset', preset:'sprint_sunny'})">二轮国一冲刺·红(~22s)</button>
-      <button id="pre-sprint_cloudy" class="success" onclick="sendCtrl({action:'set_preset', preset:'sprint_cloudy'})">二轮国一冲刺·蓝(~22s)</button>
-      <button id="pre-glare_green" onclick="sendCtrl({action:'set_preset', preset:'glare_green'})">晒白绿灯假卡死</button>
-      <button id="pre-tl_stuck" class="danger" onclick="sendCtrl({action:'set_preset', preset:'tl_stuck'})">真红灯卡死(16s脱困)</button>
+      <button id="tier-conservative" onclick="sendCtrl({action:'set_speed_tier', tier:'conservative'})">一轮保底 (~29s)</button>
+      <button id="tier-sprint" class="success active" onclick="sendCtrl({action:'set_speed_tier', tier:'sprint'})">二轮国一冲刺 (&lt;23.5s)</button>
+      <button id="tc-red" class="active" onclick="sendCtrl({action:'set_track_color', color:'red'})">红道(逆时针)</button>
+      <button id="tc-blue" onclick="sendCtrl({action:'set_track_color', color:'blue'})">蓝道(顺时针)</button>
+    </div>
+
+    <div class="sec-label">光照环境 / 极端故障 / 物理扰动（叠加生效）</div>
+    <div class="btn-row">
+      <button id="env-sunny" class="active" onclick="sendCtrl({action:'set_env_mode', mode:'sunny'})">正午晴天</button>
+      <button id="env-cloudy" onclick="sendCtrl({action:'set_env_mode', mode:'cloudy'})">阴天低照度</button>
+      <button id="env-glare" onclick="sendCtrl({action:'set_env_mode', mode:'glare'})">斜逆光强反光</button>
+      <button id="env-glare_green" onclick="sendCtrl({action:'set_env_mode', mode:'glare_green'})">晒白绿灯假卡死</button>
+      <button id="env-tl_stuck" class="danger" onclick="sendCtrl({action:'set_env_mode', mode:'tl_stuck'})">真红灯卡死(16s脱困)</button>
+      <button id="btn-domain-rand" onclick="sendCtrl({action:'toggle_domain_rand'})">域随机化(树影/颠簸/打滑)</button>
       <button class="danger" onclick="sendCtrl({action:'inject_net_drop', sec:1.1})">注入5G断网(K)</button>
     </div>
 
@@ -807,11 +816,14 @@
           }
 
           if (st.lighting === "cloudy") {
-            scene.background.setHex(0x7c8e9e); scene.fog.color.setHex(0x7c8e9e); sunLight.intensity = 0.65;
+            scene.background.setHex(0x6e8091); scene.fog.color.setHex(0x6e8091);
+            sunLight.color.setHex(0xdce6f2); sunLight.intensity = 0.62; sunLight.position.set(16, 28, 12);
           } else if (st.lighting === "glare") {
-            scene.background.setHex(0xd9e8f5); scene.fog.color.setHex(0xd9e8f5); sunLight.intensity = 1.55;
+            scene.background.setHex(0xf4ead5); scene.fog.color.setHex(0xf4ead5);
+            sunLight.color.setHex(0xfff1cc); sunLight.intensity = 1.75; sunLight.position.set(36, 9, -6);
           } else {
-            scene.background.setHex(0x9ec5e8); scene.fog.color.setHex(0x9ec5e8); sunLight.intensity = 1.18;
+            scene.background.setHex(0x9ec5e8); scene.fog.color.setHex(0x9ec5e8);
+            sunLight.color.setHex(0xffffff); sunLight.intensity = 1.18; sunLight.position.set(18, 30, 14);
           }
 
           if (!visCar.init || Math.hypot(st.car.x - visCar.x, st.car.z - visCar.z) > 1.2) {
@@ -881,6 +893,16 @@
             else if (i === st.stage_idx) el.classList.add("active");
           }
 
+          // 同步后端真实版本号（确保界面展示的版本与实际运行的 3D 后端代码严格一致）
+          if (st.version) {
+            const vb = document.getElementById("ver-badge");
+            const vp = document.getElementById("ver-bar-pill");
+            if (vb && vb.textContent !== st.version) vb.textContent = st.version;
+            if (vp && vp.textContent !== st.version) vp.textContent = st.version;
+            const wantTitle = `smartcar_2026 ${st.version} · 实时 3D 无人车仿真与 5G 遥控驾驶舱`;
+            if (document.title !== wantTitle) document.title = wantTitle;
+          }
+
           // 看门狗状态徽章
           const wdEl = document.getElementById("wd-badge");
           wdEl.textContent = st.watchdog_status;
@@ -907,7 +929,11 @@
             toastEl.style.display = "none";
           }
 
-          document.getElementById("scene-sub").textContent = `${st.scene_name} | 干扰组: ${st.distractor_group}(${st.distractor_count}个) | 空位: ${st.props.parking.open_slot}`;
+          const tierTxt = st.speed_tier === "sprint" ? "国一冲刺" : "一轮保底";
+          const envNames = { sunny: "晴天", cloudy: "阴天", glare: "斜逆光", glare_green: "晒白绿灯", tl_stuck: "红灯卡死" };
+          const envTxt = envNames[st.env_mode] || st.lighting;
+          const drTxt = st.domain_rand ? " | 域随机化:ON" : "";
+          document.getElementById("scene-sub").textContent = `${tierTxt}·${st.track_color === "blue" ? "蓝道" : "红道"}·${envTxt}${drTxt} | 干扰: ${st.distractor_group}(${st.distractor_count}) | 空位: ${st.props.parking.open_slot}`;
           document.getElementById("v-s").textContent = st.car.s.toFixed(2) + " m";
           document.getElementById("v-d").textContent = (st.car.d >= 0 ? "+" : "") + st.car.d.toFixed(2) + " m";
           document.getElementById("v-spd").textContent = st.car.v.toFixed(2) + " m/s";
@@ -926,10 +952,20 @@
           document.getElementById("sc-cone").textContent = String(rf.cones_hit);
           document.getElementById("sc-dq").textContent = rf.disqualified ? "是" : "否";
 
-          ["sunny", "cloudy", "glare", "sprint_sunny", "sprint_cloudy", "glare_green", "tl_stuck"].forEach(p => {
-            const el = document.getElementById("pre-" + p);
-            if (el) el.classList.toggle("active", st.preset === p);
+          ["conservative", "sprint"].forEach(t => {
+            const el = document.getElementById("tier-" + t);
+            if (el) el.classList.toggle("active", st.speed_tier === t);
           });
+          ["red", "blue"].forEach(c => {
+            const el = document.getElementById("tc-" + c);
+            if (el) el.classList.toggle("active", st.track_color === c);
+          });
+          ["sunny", "cloudy", "glare", "glare_green", "tl_stuck"].forEach(m => {
+            const el = document.getElementById("env-" + m);
+            if (el) el.classList.toggle("active", st.env_mode === m);
+          });
+          const drEl = document.getElementById("btn-domain-rand");
+          if (drEl) drEl.classList.toggle("active", !!st.domain_rand);
           ["none", "spectators", "neighbor_props", "foliage_banners", "chaos"].forEach(g => {
             const el = document.getElementById("dg-" + g);
             if (el) el.classList.toggle("active", st.distractor_group === g);

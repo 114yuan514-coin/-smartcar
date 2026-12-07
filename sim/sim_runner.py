@@ -16,7 +16,9 @@ smartcar_2026 全赛程闭环仿真主引擎（纯 Python + OpenCV，VMware Ubun
 """
 
 import argparse
+from collections import deque
 import json
+import math
 import os
 import socket
 import sys
@@ -63,6 +65,12 @@ def run_closed_loop_episode(
     inject_remote_disconnect: bool = False,
     glare_washed_green: bool = False,
     distractor_group: str = "spectators",
+    seed: int = 2026,
+    domain_rand: bool = False,
+    encoder_slip_ratio: float = 0.0,
+    cone_jitter_m: float = 0.0,
+    cone_spacing_m: float = None,
+    remote_latency_ms: float = 0.0,
     gui: bool = False,
     save_snaps: bool = True,
     tag: str = "run",
@@ -71,7 +79,8 @@ def run_closed_loop_episode(
     """
     运行一轮完整 7 关闭环仿真：
       - 全程使用 SyntheticCameraRenderer 渲染真实 640x480 OpenCV 像素画面送入 vision/ 与 fsm/；
-      - 第 1 阶段支持真实本机回环 UDP 20Hz + TCP 19001 SWITCH_AUTO 闭环；
+      - 第 1 阶段支持真实本机回环 UDP 20Hz + TCP 19001 SWITCH_AUTO 闭环（可选注入 5G 网络时延）；
+      - 支持 domain_rand 域随机化（斑驳树影/颠簸俯仰/色温漂移/桶形畸变）与编码器打滑误差；
       - 返回 AutoReferee 完整成绩单与事件轨迹。
     """
     dt = 0.05  # 20Hz 固定物理与控制步长
@@ -82,6 +91,11 @@ def run_closed_loop_episode(
         blocked_slot=blocked_slot,
         glare_washed_green=glare_washed_green,
         distractor_group=distractor_group,
+        seed=seed,
+        domain_rand=domain_rand,
+        encoder_slip_ratio=encoder_slip_ratio,
+        cone_jitter_m=cone_jitter_m,
+        cone_spacing_m=cone_spacing_m,
     )
     renderer = SyntheticCameraRenderer()
 
@@ -138,16 +152,21 @@ def run_closed_loop_episode(
     disconnect_l2_seen = False
     stall_escape_count = 0
     finish_hold_sec = 0.0
+    board_bg_calibrated = False
+    latency_steps = max(0, int(round((float(remote_latency_ms) / 1000.0) / dt)))
+    remote_delay_q = deque()
 
     try:
         while sim_t < max_sim_sec:
             world.step_environment(dt, fsm.stage)
             front_frame = renderer.render_front(world)
             gimbal_frame = renderer.render_gimbal(world, gimbal.current_pitch, fsm.stage)
+            sensors.yaw_deg = math.degrees(world.car.psi)
 
             voice_played_this_step = False
 
             if fsm.stage == "STAGE_0_REMOTE":
+                fsm.sample_blue_board_bg(front_frame)
                 # 模拟 5G 遥控操作手驾驶：沿中线平稳驶入 2 号黄框 (s ≈ 5.8m)
                 if inject_remote_disconnect and (world.car.s >= 1.6 or getattr(world, "_disc_active", False)) and not disconnect_tested:
                     # 一旦触发断网即锁存持续 0.95s（不因高速滑过位置窗而提前恢复发包），完整实测 0.30s L1 与 0.80s L2
@@ -180,18 +199,32 @@ def run_closed_loop_episode(
                         else:
                             _on_switch_auto()
                 else:
-                    # 20Hz UDP 高速遥控直道冲刺 -> 进 2 号黄框前减速精准入框
+                    # 20Hz UDP 高速遥控直道冲刺 -> 进 2 号黄框前减速精准入框（支持 5G 链路时延队列仿真）
                     remote_seq += 1
                     v_fast_rc = float(cfg["control"]["speed_fast"])
                     v_slow_rc = float(cfg["control"]["speed_slow"])
                     rc_v = v_fast_rc if world.car.s < 4.95 else v_slow_rc
                     rc_steer = max(-15.0, min(15.0, -world.car.d * 25.0 - world.car.psi * 35.0))
-                    udp_rx.ingest_packet(f"{remote_seq},{rc_v:.2f},{rc_steer:.2f}", now_t=sim_t)
+                    pkt = f"{remote_seq},{rc_v:.2f},{rc_steer:.2f}"
+                    if latency_steps > 0:
+                        remote_delay_q.append(pkt)
+                        if len(remote_delay_q) > latency_steps:
+                            udp_rx.ingest_packet(remote_delay_q.popleft(), now_t=sim_t)
+                    else:
+                        udp_rx.ingest_packet(pkt, now_t=sim_t)
                     _, spd, steer, _ = udp_rx.evaluate_command(now_t=sim_t)
                     chassis.drive(spd, steer)
             else:
                 trip_cm = sensors.read_trip_distance_cm()
-                act = fsm.step_auto(front_frame, gimbal_frame, trip_distance_cm=trip_cm, now_t=sim_t)
+                yaw_deg = sensors.read_yaw_deg()
+                act = fsm.step_auto(
+                    front_frame,
+                    gimbal_frame,
+                    trip_distance_cm=trip_cm,
+                    now_t=sim_t,
+                    dt=dt,
+                    yaw_deg=yaw_deg,
+                )
 
                 if act["reset_encoder"]:
                     sensors.reset_encoder_trip()
@@ -205,27 +238,29 @@ def run_closed_loop_episode(
 
                 if act["enter_finish_qr"]:
                     chassis.emergency_stop()
-                    gimbal.pose_qr_scan()
+                    gimbal.pose_qr_scan(slot=act.get("qr_slot"))
                     video_streamer.set_profile("qr_hd")
                 else:
                     chassis.drive(act["speed"], act["steer"])
+                    if act.get("gimbal_delta") is not None:
+                        dy, dp = act["gimbal_delta"]
+                        gimbal.nudge_angles(dy, dp)
 
                 if act["event_log"]:
                     events_log.append((round(sim_t, 2), fsm.stage, act["event_log"]))
 
-                # 自主停滞防 20s 判负看门狗
+                # 自主停滞防 20s 判负看门狗（调用 FSM 统一脱困逻辑，与实车 main.py 100% 一致）
                 stall_act, stopped_sec = stall_wd.check(chassis.current_speed, fsm.stage, now_t=sim_t)
                 if stall_act == "FORCE_ESCAPE":
                     stall_escape_count += 1
-                    esc_v = float(cfg["control"]["speed_escape"])
-                    chassis.drive(esc_v, 0.0)
-                    events_log.append((round(sim_t, 2), fsm.stage,
-                                       f"停滞看门狗触发({stopped_sec:.1f}s) -> 强制脱困 v={esc_v:.2f}m/s 防20s判负!"))
-                    # 若卡死在红绿灯故障，脱困后允许推进至下一阶段验证完赛
-                    if fsm.stage == "STAGE_3_TRAFFIC":
-                        fsm.traffic_done = True
-                        fsm._advance_stage()
+                    esc_act = fsm.handle_stall_escape(now_t=sim_t)
+                    if esc_act["gimbal_pose"] == "DRIVE":
                         gimbal.pose_drive()
+                    elif esc_act["gimbal_pose"] == "TRAFFIC_UP":
+                        gimbal.pose_traffic_light()
+                    chassis.drive(esc_act["speed"], esc_act["steer"])
+                    events_log.append((round(sim_t, 2), fsm.stage,
+                                       f"停滞看门狗触发({stopped_sec:.1f}s) -> {esc_act['event_log']}"))
                     stall_wd.reset()
 
             # 推进阿克曼运动学与编码器脉冲
@@ -316,27 +351,35 @@ def print_scorecard(title: str, res: dict):
 
 
 def run_stress_suite():
-    """验证项 3：9 场极端工况魔鬼烤机仿真（保底<30s + 国一冲刺<25s + 32路边干扰 + 假卡死 + 16s保命）。"""
-    print("\n" + "#" * 96)
-    print("#  smartcar_2026 极端工况魔鬼烤机仿真套件（9 场全自动评测 | 保底<30s + 国一冲刺<25s）")
-    print("#" * 96)
+    """验证项 3：12 场极端工况魔鬼烤机仿真（保底<30s + 国一冲刺<25s + 32干扰 + 假卡死 + 16s保命 + 域随机化 + 1.1m紧邻双桶）。"""
+    print("\n" + "#" * 98)
+    print("#  smartcar_2026 极端工况魔鬼烤机仿真套件（12 场全自动评测 | 含域随机化+1.1m紧邻双桶）")
+    print("#" * 98)
 
-    # (name, cfg_path, light, red_s, blk, drop_net, washed_green, dist_grp, max_teff, tag)
+    # (name, cfg_path, light, red_s, blk, drop_net, washed_green, dist_grp, max_teff, tag, extra_kw)
     scenarios = [
-        ("烤机1: 保底档·正午晴天红道 (<30s)",          "configs/config_sunny.json",         "sunny",  4.5,  "LEFT",  False, False, "spectators",      30.0, "stress_1_sunny"),
-        ("烤机2: 保底档·阴天蓝道顺时针 (<30s)",        "configs/config_cloudy.json",        "cloudy", 4.5,  "RIGHT", False, False, "neighbor_props",  30.0, "stress_2_cloudy"),
-        ("烤机3: 保底档·斜逆光强反光 (<30s)",          "configs/config_glare.json",         "glare",  4.5,  "LEFT",  False, False, "foliage_banners", 30.0, "stress_3_glare"),
-        ("烤机4: 5G 弱网中途断联 (0.3s/0.8s急停)",     "configs/config_sunny.json",         "sunny",  4.0,  "RIGHT", True,  False, "spectators",      35.0, "stress_4_netdrop"),
-        ("烤机5: 红绿灯真硬件卡死 (16s脱困防判负)",    "configs/config_sunny.json",         "sunny",  999.0,"LEFT",  False, False, "spectators",      120.0,"stress_5_tlstuck"),
-        ("烤机6: 正午晒白绿灯假卡死 (0罚时恢复)",      "configs/config_glare.json",         "glare",  4.5,  "LEFT",  False, True,  "foliage_banners", 30.0, "stress_6_glare_green"),
-        ("烤机7: 终极全混合32个路边干扰 (chaos)",      "configs/config_sunny.json",         "sunny",  4.5,  "RIGHT", False, False, "chaos",           30.0, "stress_7_chaos"),
-        ("烤机8: 国一冲刺档·红道+全混合干扰 (<25s)",   "configs/config_sprint_sunny.json",  "sunny",  4.5,  "LEFT",  False, False, "chaos",           25.0, "stress_8_sprint_red"),
-        ("烤机9: 国一冲刺档·蓝道顺时针+干扰 (<25s)",   "configs/config_sprint_cloudy.json", "cloudy", 4.5,  "RIGHT", False, False, "chaos",           25.0, "stress_9_sprint_blue"),
+        ("烤机1: 保底档·正午晴天红道 (<30s)",          "configs/config_sunny.json",         "sunny",  4.5,  "LEFT",  False, False, "spectators",      30.0, "stress_1_sunny",       {}),
+        ("烤机2: 保底档·阴天蓝道顺时针 (<30s)",        "configs/config_cloudy.json",        "cloudy", 4.5,  "RIGHT", False, False, "neighbor_props",  30.0, "stress_2_cloudy",      {}),
+        ("烤机3: 保底档·斜逆光强反光 (<30s)",          "configs/config_glare.json",         "glare",  4.5,  "LEFT",  False, False, "foliage_banners", 30.0, "stress_3_glare",       {}),
+        ("烤机4: 5G 弱网中途断联 (0.3s/0.8s急停)",     "configs/config_sunny.json",         "sunny",  4.0,  "RIGHT", True,  False, "spectators",      35.0, "stress_4_netdrop",     {}),
+        ("烤机5: 红绿灯真硬件卡死 (16s脱困防判负)",    "configs/config_sunny.json",         "sunny",  999.0,"LEFT",  False, False, "spectators",      120.0,"stress_5_tlstuck",    {}),
+        ("烤机6: 正午晒白绿灯假卡死 (0罚时恢复)",      "configs/config_glare.json",         "glare",  4.5,  "LEFT",  False, True,  "foliage_banners", 30.0, "stress_6_glare_green", {}),
+        ("烤机7: 终极全混合32个路边干扰 (chaos)",      "configs/config_sunny.json",         "sunny",  4.5,  "RIGHT", False, False, "chaos",           30.0, "stress_7_chaos",       {}),
+        ("烤机8: 国一冲刺档·红道+全混合干扰 (<23.5s)", "configs/config_sprint_sunny.json",  "sunny",  4.5,  "LEFT",  False, False, "chaos",           23.5, "stress_8_sprint_red",  {}),
+        ("烤机9: 国一冲刺档·蓝道顺时针+干扰 (<23.5s)", "configs/config_sprint_cloudy.json", "cloudy", 4.5,  "RIGHT", False, False, "chaos",           23.5, "stress_9_sprint_blue", {}),
+        ("烤机10: 域随机化(斑驳树影+颠簸+畸变+打滑)",  "configs/config_sunny.json",         "sunny",  4.5,  "LEFT",  False, False, "chaos",           32.0, "stress_10_domain_rand",
+         {"domain_rand": True, "encoder_slip_ratio": -0.04, "cone_jitter_m": 0.12, "remote_latency_ms": 150.0, "seed": 9527}),
+        ("烤机11: 极限紧邻双锥桶(间距1.1m+32干扰)",    "configs/config_sunny.json",         "sunny",  4.5,  "RIGHT", False, False, "chaos",           31.0, "stress_11_tight_cones",
+         {"cone_spacing_m": 1.10, "seed": 2026}),
+        ("烤机12: 冲刺变量环境(斜逆光+域随机+打滑<23.5s)", "configs/config_sprint_sunny.json", "glare", 4.5, "RIGHT", False, False, "chaos",           23.5, "stress_12_sprint_var",
+         {"domain_rand": True, "encoder_slip_ratio": -0.04, "cone_jitter_m": 0.10, "remote_latency_ms": 150.0, "seed": 2027}),
+        ("烤机13: 冲刺变量环境(蓝道+1.25m紧邻桶<23.5s)",   "configs/config_sprint_cloudy.json","cloudy",4.5, "LEFT",  False, False, "chaos",           23.5, "stress_13_sprint_tight",
+         {"cone_spacing_m": 1.25, "domain_rand": True, "seed": 2028}),
     ]
 
     rows = []
     all_pass = True
-    for idx, (name, cfg_path, light, red_s, blk, drop_net, washed_g, d_grp, max_teff, tag) in enumerate(scenarios, 1):
+    for idx, (name, cfg_path, light, red_s, blk, drop_net, washed_g, d_grp, max_teff, tag, extra_kw) in enumerate(scenarios, 1):
         print(f"  [运行中 {idx}/{len(scenarios)}] {name} ...", end="", flush=True)
         cfg = load_cfg(cfg_path)
         res = run_closed_loop_episode(
@@ -350,6 +393,7 @@ def run_stress_suite():
             gui=False,
             save_snaps=True,
             tag=tag,
+            **extra_kw,
         )
         if tag == "stress_4_netdrop":
             ok = (not res["disqualified"]) and res["disconnect_l1"] and res["disconnect_l2"] and res["t_penalty"] == 0.0 and res["qr_bonus"] == 5 and res["final_stage"] == "STAGE_6_FINISH"
@@ -387,6 +431,10 @@ def run_stress_suite():
             note = f"保命脱困={res['stall_escape_count']}次"
         elif "假卡死" in name:
             note = "红灭+强光淡绿零罚恢复"
+        elif "域随机化" in name:
+            note = "树影+颠簸+畸变+150ms+4%打滑"
+        elif "紧邻双锥桶" in name:
+            note = f"间距1.1m抢断回正 | 撞桶={res['cones_hit']}"
         elif "冲刺档" in name:
             note = f"国一冲刺+32干扰 | 斑马={res['zebra_min_dist_cm']}cm"
         elif "chaos" in name:
@@ -397,9 +445,9 @@ def run_stress_suite():
         if not ok:
             pen_brief = "; ".join(f"+{p[1]:.0f}s {p[2]}" for p in res["penalties"][:3]) or "无罚时"
             print(f"    [诊断] final_stage={res['final_stage']} | T_eff={res['t_effective']}s | DQ={res['disqualified']}({res['dq_reason']}) | {pen_brief}")
-    print(f"{'烤机10: 6 TOPS NPU 超时(>80ms)无感切HSV':<44} | {'PASS' if npu_ok else 'FAIL':<6} | {'--':>7} | {'--':>5} | {'--':>4} | 连续2帧超限自动降级")
+    print(f"{'烤机12: 6 TOPS NPU 超时(>80ms)无感切HSV':<44} | {'PASS' if npu_ok else 'FAIL':<6} | {'--':>7} | {'--':>5} | {'--':>4} | 连续2帧超限自动降级")
     print("=" * 98)
-    print("烤机总评:", "ALL 10/10 STRESS TESTS PASSED! (保底<30s + 国一冲刺<25s + 32干扰 + 防假卡死全满贯!)" if all_pass else "存在未达标工况，请查看明细！")
+    print("烤机总评:", "ALL 12/12 STRESS TESTS PASSED! (保底<30s + 冲刺<25s + 1.1m紧邻双桶 + 域随机化全满贯!)" if all_pass else "存在未达标工况，请查看明细！")
     if not all_pass:
         sys.exit(1)
 

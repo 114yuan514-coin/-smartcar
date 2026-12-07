@@ -13,15 +13,19 @@ import threading
 
 
 class TcpAutoSwitchServer:
-    def __init__(self, bind_ip: str = "0.0.0.0", bind_port: int = 19001, on_switch_auto=None):
+    def __init__(self, bind_ip: str = "0.0.0.0", bind_port: int = 19001,
+                 on_switch_auto=None, auth_token: str = "", on_video_profile=None):
         self.bind_ip = bind_ip
         self.bind_port = int(bind_port)
         self.on_switch_auto = on_switch_auto
+        self.auth_token = str(auth_token or "").strip()
+        self.on_video_profile = on_video_profile
 
         self._sock = None
         self._stop_ev = threading.Event()
         self._thread = None
         self.triggered = False
+        self.rejected_unauthorized = 0
 
     def start(self):
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -44,6 +48,46 @@ class TcpAutoSwitchServer:
                 pass
             self._sock = None
 
+    def _handle_command(self, raw: str) -> bytes:
+        cmd = raw.strip()
+        if cmd == "PING":
+            return b"PONG\n"
+
+        # 切自主指令：支持 "SWITCH_AUTO"（无 token 模式）或 "SWITCH_AUTO:<token>"
+        if cmd == "SWITCH_AUTO" or cmd.startswith("SWITCH_AUTO:") or cmd.startswith("SWITCH_AUTO "):
+            token = ""
+            if ":" in cmd:
+                token = cmd.split(":", 1)[1].strip()
+            elif " " in cmd:
+                token = cmd.split(" ", 1)[1].strip()
+            if self.auth_token and token != self.auth_token:
+                self.rejected_unauthorized += 1
+                return b"ERR_UNAUTHORIZED\n"
+            if not self.triggered:
+                self.triggered = True
+                if self.on_switch_auto is not None:
+                    self.on_switch_auto()
+            return b"ACK_SWITCH_AUTO\n"
+
+        # 远控图传切档指令："VIDEO_PROFILE:<profile>[:<token>]"
+        if cmd.startswith("VIDEO_PROFILE:"):
+            rest = cmd[len("VIDEO_PROFILE:"):].strip()
+            parts = rest.split(":", 1)
+            prof = parts[0].strip()
+            token = parts[1].strip() if len(parts) > 1 else ""
+            if self.auth_token and token != self.auth_token:
+                self.rejected_unauthorized += 1
+                return b"ERR_UNAUTHORIZED\n"
+            if self.on_video_profile is not None and prof in ("remote_std", "remote_survival"):
+                try:
+                    self.on_video_profile(prof)
+                    return f"ACK_VIDEO_PROFILE:{prof}\n".encode("utf-8")
+                except Exception:
+                    return b"ERR_BAD_PROFILE\n"
+            return b"ERR_BAD_PROFILE\n"
+
+        return b"ERR_UNKNOWN_CMD\n"
+
     def _accept_loop(self):
         while not self._stop_ev.is_set() and self._sock is not None:
             try:
@@ -60,22 +104,8 @@ class TcpAutoSwitchServer:
                 except OSError:
                     continue
 
-                if raw == "SWITCH_AUTO":
-                    if not self.triggered:
-                        self.triggered = True
-                        if self.on_switch_auto is not None:
-                            self.on_switch_auto()
-                    try:
-                        conn.sendall(b"ACK_SWITCH_AUTO\n")
-                    except OSError:
-                        pass
-                elif raw == "PING":
-                    try:
-                        conn.sendall(b"PONG\n")
-                    except OSError:
-                        pass
-                else:
-                    try:
-                        conn.sendall(b"ERR_UNKNOWN_CMD\n")
-                    except OSError:
-                        pass
+                resp = self._handle_command(raw)
+                try:
+                    conn.sendall(resp)
+                except OSError:
+                    pass

@@ -61,10 +61,10 @@ localIP = "127.0.0.1"
 localPort = 19002
 remotePort = 19002
 
-# 规则 5：5G 实时图传口（UDP 低延迟通道，按需启用）
-[[proxies]]
-name = "car_video_udp"
-type = "udp"
-localIP = "127.0.0.1"
-localPort = 19002
-remotePort = 19002
+# 规则 5：5G 实时图传口（UDP 通道默认关闭：车端 net/video_stream.py 走 TCP 19002 长度前缀流）
+# [[proxies]]
+# name = "car_video_udp"
+# type = "udp"
+# localIP = "127.0.0.1"
+# localPort = 19002
+# remotePort = 19002

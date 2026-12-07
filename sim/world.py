@@ -14,17 +14,19 @@ import random
 
 
 class AckermannCar:
-    """XT-NetRC 阿克曼运动学仿真模型（车长 41cm，车宽 24cm，轴距 26cm）。"""
+    """XT-NetRC 阿克曼运动学仿真模型（对齐 2026 官方设备介绍：整车长 40cm、含轮宽 30cm、轴距 26cm）。"""
 
     WHEELBASE_M = 0.26
-    CAR_LENGTH_M = 0.41
-    CAR_HALF_WIDTH_M = 0.12
+    CAR_LENGTH_M = 0.40
+    CAR_HALF_WIDTH_M = 0.15
 
     def __init__(self, wheel_circumference_cm: float = 25.0, pulses_per_rev: int = 1000,
-                 max_steer_deg: float = 30.0):
+                 max_steer_deg: float = 30.0, encoder_slip_ratio: float = 0.0):
         self.wheel_circumference_cm = float(wheel_circumference_cm)
+        self.wheel_radius_m = self.wheel_circumference_cm / (2.0 * math.pi * 100.0)
         self.pulses_per_rev = float(pulses_per_rev)
         self.max_steer_deg = abs(float(max_steer_deg))
+        self.encoder_slip_ratio = float(encoder_slip_ratio)
         self.reset()
 
     def reset(self, s: float = 0.0, d: float = 0.0, psi: float = 0.0):
@@ -60,8 +62,9 @@ class AckermannCar:
         self.d += dd
         self.psi = max(-math.radians(55.0), min(math.radians(55.0), self.psi + dpsi))
 
-        # 换算真实编码器脉冲（按轮子滚过路程）
-        travel_cm = abs(self.v * dt) * 100.0
+        # 换算真实编码器脉冲（按轮子滚过路程，支持注入打滑/轮径误差比例 encoder_slip_ratio）
+        slip_scale = max(0.80, min(1.20, 1.0 + self.encoder_slip_ratio))
+        travel_cm = abs(self.v * dt) * 100.0 * slip_scale
         pulses_f = (travel_cm / self.wheel_circumference_cm) * self.pulses_per_rev + self._pulse_frac
         delta_pulses = int(pulses_f)
         self._pulse_frac = pulses_f - delta_pulses
@@ -187,10 +190,10 @@ class AutoReferee:
                 self.red_wait_credit_sec = 0.0
                 self.add_penalty(20.0, "红灯期间抢灯通行（不减等灯时长）")
 
-        # 5. 双锥桶碰撞与拖行检测
+        # 5. 双锥桶碰撞与拖行检测（30cm 车宽半宽 0.15m + 7.8cm 锥桶半径 0.04m = 0.19m 真实碰撞半径）
         for idx, (cs, cd) in enumerate(w.cones):
             dist = math.hypot(car.s - cs, car.d - cd)
-            if dist < 0.16 and idx not in self.cones_hit:
+            if dist < 0.19 and idx not in self.cones_hit:
                 self.cones_hit.add(idx)
                 self.add_penalty(20.0, f"撞碰第 {idx+1} 号锥桶 (dist={dist*100:.1f}cm)")
 
@@ -238,7 +241,10 @@ class RaceWorld:
 
     def __init__(self, cfg: dict, lighting: str = "sunny", red_duration_sec: float = 4.5,
                  blocked_slot: str = "LEFT", glare_washed_green: bool = False,
-                 distractor_group: str = "spectators", seed: int = 2026):
+                 distractor_group: str = "spectators", seed: int = 2026,
+                 domain_rand: bool = False, encoder_slip_ratio: float = 0.0,
+                 cone_jitter_m: float = 0.0, s_curve: bool = False,
+                 cone_spacing_m: float = None):
         self.cfg = cfg
         self.track_color = cfg["track_color"]        # "red" or "blue"
         self.track_dir = int(cfg["track_dir"])       # +1 顺时针(右弯) / -1 逆时针(左弯)
@@ -247,6 +253,8 @@ class RaceWorld:
         self.glare_washed_green = bool(glare_washed_green)  # 模拟正午强光把绿灯晒白（假卡死测试）
         self.distractor_group = distractor_group if distractor_group in self.DISTRACTOR_GROUPS else "none"
         self.seed = int(seed)
+        self.domain_rand = bool(domain_rand)
+        self.s_curve = bool(s_curve)
         self.rng = random.Random(self.seed)
 
         # 标准赛道尺寸与 7 关物理里程 (m)
@@ -257,15 +265,23 @@ class RaceWorld:
         self.curve_end = 12.2
         self.zebra_start = 15.0
         self.zebra_end = 15.8
-        self.traffic_trigger_s = 19.3                # 距红绿灯 ~1.2m 光电触发线
-        self.traffic_stop_line = 20.15               # 前轮不可越线边界
-        self.traffic_light_s = 20.6                  # 红绿灯杆位置（高 40cm）
+        self.traffic_trigger_s = 19.6                # 对齐 2026 官方规则 2.2.7(4)：距红绿灯精确 1.0m 光电触发线
+        self.traffic_stop_line = 20.50               # 前轮不可超出红绿灯停车区边界
+        self.traffic_light_s = 20.6                  # 红绿灯杆位置（龙门架）
 
-        # 8cm 反色双锥桶（间距 2.0m <= 3.0m，一左一右 S 弯，按 track_dir 镜像）
+        # 8cm 反色双锥桶（默认间距 2.2m <= 3.0m，支持指定极限紧邻间距如 1.1m，按 track_dir 镜像）
         c_sign = 1.0 if self.track_dir == 1 else -1.0
+        jit = max(0.0, min(0.25, float(cone_jitter_m)))
+        s1 = 24.5 + (self.rng.uniform(-jit, jit) if jit > 0 else 0.0)
+        if cone_spacing_m is not None:
+            s2 = s1 + max(0.85, min(3.0, float(cone_spacing_m)))
+        else:
+            s2 = 26.7 + (self.rng.uniform(-jit, jit) if jit > 0 else 0.0)
+        d1 = -0.22 * c_sign + (self.rng.uniform(-0.04, 0.04) if jit > 0 else 0.0)
+        d2 = +0.22 * c_sign + (self.rng.uniform(-0.04, 0.04) if jit > 0 else 0.0)
         self.cones = [
-            (24.5, -0.22 * c_sign),
-            (26.7, +0.22 * c_sign),
+            (round(s1, 3), round(d1, 3)),
+            (round(s2, 3), round(d2, 3)),
         ]
 
         # 4 号黄胶带停车区（长 1.8m）
@@ -283,6 +299,7 @@ class RaceWorld:
             wheel_circumference_cm=park["wheel_circumference_cm"],
             pulses_per_rev=park["pulses_per_rev"],
             max_steer_deg=ctrl["servo_limit_deg"],
+            encoder_slip_ratio=encoder_slip_ratio,
         )
         self.referee = AutoReferee(self)
 
@@ -352,9 +369,11 @@ class RaceWorld:
         return items
 
     def curvature_at(self, s: float) -> float:
-        """弯道曲率 (rad/m)：顺时针向右弯(+)，逆时针向左弯(-)。"""
+        """弯道曲率 (rad/m)：顺时针向右弯(+)，逆时针向左弯(-)，可选 S 弯工况。"""
         if self.curve_start <= s <= self.curve_end:
             return 0.11 * self.track_dir
+        if self.s_curve and (21.5 <= s <= 23.6):
+            return -0.09 * self.track_dir
         return 0.0
 
     def trigger_board_sequence(self):

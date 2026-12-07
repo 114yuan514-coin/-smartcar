@@ -7,6 +7,8 @@ from .traffic_light import TrafficLightDetector
 from .cones import ConeDetector
 from .parking import ParkingZoneDetector
 from .npu_fallback import NpuHsvDualInsurance
+from .npu_detector import AsyncNpuDetector
+from .qr_align import QrGimbalAligner
 
 __all__ = [
     "BlueBoardLauncher",
@@ -16,4 +18,6 @@ __all__ = [
     "ConeDetector",
     "ParkingZoneDetector",
     "NpuHsvDualInsurance",
+    "AsyncNpuDetector",
+    "QrGimbalAligner",
 ]

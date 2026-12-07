@@ -172,9 +172,12 @@ def draw_gimbal_ar_hud(
     traffic_dist_m: float = None,
     gimbal_pitch: float = 0.0,
     stage: str = "",
+    lamp_circles: tuple = None,
+    qr_box: tuple = None,
 ):
     """
     在云台副摄画面副本上叠加红绿灯圆环锁定 + 测距/几何比例标签 + 扫码瞄准框。
+    支持传入动态 3D 投影/检测得到的 lamp_circles=(centers, r_lamp) 与 qr_box=(x1,y1,x2,y2)。
     """
     if frame is None or getattr(frame, "size", 0) == 0 or cv2 is None or np is None:
         return frame
@@ -187,32 +190,49 @@ def draw_gimbal_ar_hud(
 
     # 1. 红绿灯阶段：真实赛场横排三灯圆环套圈 + 顶部黑底金字 "LAMP red 0.71m | d/r=3.21"
     if traffic_dist_m is not None and 0.0 <= traffic_dist_m <= 4.5 and gimbal_pitch >= 15.0:
-        red_r = 32 if traffic_state == "RED" else 29
-        grn_r = 32 if traffic_state == "GREEN" else 29
-        cv2.circle(vis, (230, 103), red_r, (40, 60, 255), 3 if traffic_state == "RED" else 2, cv2.LINE_AA)
-        cv2.circle(vis, (320, 103), 29, (35, 205, 245), 1, cv2.LINE_AA)
-        cv2.circle(vis, (410, 103), grn_r, (60, 240, 80), 3 if traffic_state == "GREEN" else 2, cv2.LINE_AA)
+        if lamp_circles is not None and len(lamp_circles) == 2 and len(lamp_circles[0]) == 3:
+            centers, r_base = lamp_circles
+            r_base = max(6, int(round(r_base)))
+            c_r, c_y, c_g = centers
+            d_px = math.hypot(c_y[0] - c_r[0], c_y[1] - c_r[1])
+            geom_ratio = d_px / max(1.0, float(r_base))
+        else:
+            c_r, c_y, c_g = (230, 103), (320, 103), (410, 103)
+            r_base = 28
+            geom_ratio = 90.0 / 28.0
+
+        red_r = r_base + (4 if traffic_state == "RED" else 1)
+        grn_r = r_base + (4 if traffic_state == "GREEN" else 1)
+        cv2.circle(vis, c_r, red_r, (40, 60, 255), 3 if traffic_state == "RED" else 2, cv2.LINE_AA)
+        cv2.circle(vis, c_y, r_base + 1, (35, 205, 245), 1, cv2.LINE_AA)
+        cv2.circle(vis, c_g, grn_r, (60, 240, 80), 3 if traffic_state == "GREEN" else 2, cv2.LINE_AA)
 
         state_txt = traffic_state.lower() if traffic_state != "OFF" else "none"
-        geom_ratio = 90.0 / 28.0
+        lbl_x = max(8, min(w - 260, c_r[0] - r_base))
+        lbl_y = max(24, c_y[1] - r_base - 18)
         _draw_label_box(
             vis,
             f"LAMP {state_txt} {traffic_dist_m:.2f}m | d/r={geom_ratio:.2f}",
-            175,
-            34,
+            lbl_x,
+            lbl_y,
             text_color=(70, 230, 255),
         )
 
     # 2. 4 号停车区 FINISH：绿色四角高清二维码瞄准框
     if stage == "STAGE_6_FINISH" and gimbal_pitch <= -15.0:
-        x1, y1, x2, y2 = 212, 132, 428, 348
-        corner = 26
+        if qr_box is not None and len(qr_box) == 4:
+            x1, y1, x2, y2 = [int(v) for v in qr_box]
+            x1, y1 = max(6, x1 - 8), max(6, y1 - 8)
+            x2, y2 = min(w - 6, x2 + 8), min(h - 6, y2 + 8)
+        else:
+            x1, y1, x2, y2 = 212, 132, 428, 348
+        corner = max(14, min(28, (x2 - x1) // 6))
         col = (70, 255, 110)
         for (px, py, dx, dy) in [
             (x1, y1, 1, 1), (x2, y1, -1, 1), (x1, y2, 1, -1), (x2, y2, -1, -1)
         ]:
             cv2.line(vis, (px, py), (px + dx * corner, py), col, 3, cv2.LINE_AA)
             cv2.line(vis, (px, py), (px, py + dy * corner), col, 3, cv2.LINE_AA)
-        _draw_label_box(vis, "QR LOCKED | 1080P@4FPS | 0.01 RMB", 170, 116, text_color=(100, 255, 140))
+        _draw_label_box(vis, "QR LOCKED | 1080P@4FPS | 0.01 RMB", max(8, x1 - 20), max(22, y1 - 12), text_color=(100, 255, 140))
 
     return vis

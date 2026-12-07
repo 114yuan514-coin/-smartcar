@@ -16,12 +16,14 @@ import time
 
 class UdpRemoteReceiver:
     def __init__(self, bind_ip: str = "0.0.0.0", bind_port: int = 19000,
-                 slow_sec: float = 0.30, stop_sec: float = 0.80, slow_scale: float = 0.35):
+                 slow_sec: float = 0.30, stop_sec: float = 0.80, slow_scale: float = 0.35,
+                 auth_token: str = ""):
         self.bind_ip = bind_ip
         self.bind_port = int(bind_port)
         self.slow_sec = float(slow_sec)
         self.stop_sec = float(stop_sec)
         self.slow_scale = float(slow_scale)
+        self.auth_token = str(auth_token or "").strip()
 
         self._lock = threading.Lock()
         self._sock = None
@@ -35,6 +37,8 @@ class UdpRemoteReceiver:
         self.raw_steer = 0.0
         self.dropped_out_of_order = 0
         self.blocked_after_lock = 0
+        self.rejected_unauthorized = 0
+        self.reconnected_sessions = 0
         self.rx_count = 0
 
     def start(self):
@@ -65,10 +69,18 @@ class UdpRemoteReceiver:
             self.raw_steer = 0.0
 
     def ingest_packet(self, msg: str, now_t: float = None):
-        """解析单条 UDP 控制报文（支持单元测试直接调用与真实 socket 回调）。"""
+        """
+        解析单条 UDP 控制报文（支持单元测试直接调用与真实 socket 回调）。
+        报文格式：
+          - 无鉴权模式 (auth_token==""): "seq,speed,steer" 或 "seq,speed,steer,token"
+          - 公网鉴权模式 (auth_token 非空): 必须携带第 4 段 "seq,speed,steer,<token>"
+        重连保护：
+          - 当断联已触发二级看门狗 (silence >= stop_sec) 或收到 seq==0 时，自动重置 last_seq，
+            彻底杜绝远控端崩溃重启后 seq 从 1 重发导致永久 OUT_OF_ORDER 失联！
+        """
         now = time.monotonic() if now_t is None else float(now_t)
         parts = msg.strip().split(",")
-        if len(parts) != 3:
+        if len(parts) not in (3, 4):
             return False, "BAD_FORMAT"
 
         try:
@@ -78,10 +90,19 @@ class UdpRemoteReceiver:
         except ValueError:
             return False, "BAD_VALUE"
 
+        pkt_token = parts[3].strip() if len(parts) == 4 else ""
+
         with self._lock:
             if self.remote_locked:
                 self.blocked_after_lock += 1
                 return False, "LOCKED_BLOCKED"
+            if self.auth_token and pkt_token != self.auth_token:
+                self.rejected_unauthorized += 1
+                return False, "UNAUTHORIZED"
+            # 远控端重启恢复：已断联 >= stop_sec 后收到合法新包，自动重置序号基线
+            if self.last_rx_time is not None and (now - self.last_rx_time) >= self.stop_sec and seq <= self.last_seq:
+                self.last_seq = -1
+                self.reconnected_sessions += 1
             if seq != 0 and seq <= self.last_seq:
                 self.dropped_out_of_order += 1
                 return False, "OUT_OF_ORDER"

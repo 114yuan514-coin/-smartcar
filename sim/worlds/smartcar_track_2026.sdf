@@ -1,0 +1,171 @@
+<?xml version="1.0"?>
+<!--
+  2026 第二十一届全国大学生智能汽车竞赛 · 室外 5G 远程驾驶无人车赛 1:1 3D 物理世界 (Modern Gazebo gz-sim SDF 1.9)
+  严格对齐 2026 官方规则尺寸：
+    - 赛道宽 1.22m（白线外边缘）、塑胶跑道 PBR 反光材质 + 毫米级微接缝
+    - 2 号切换区 (x=5.0~6.83m) + 40x50cm 可移除蓝挡板 (set_pose)
+    - 斑马线 (x=15.0m，10.5x29.7cm A4 白条间隔 10.5cm)
+    - 40cm 离地高 60x17x6.7cm 横排三灯龙门架 (x=20.6m，1.0m 光电停车区，visual_config 动态自发光切换)
+    - 可被物理撞飞的 8cm 高、7.8cm 底径反色双锥桶 (x=24.5m, 26.7m)
+    - 4 号停车区 (x=30.5~32.33m，10cm 宽黄胶带 + 50x40cm 随机侧蓝挡板)
+-->
+<sdf version="1.9">
+  <world name="smartcar_track_2026">
+    <physics name="2ms" type="ignored">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <light type="directional" name="outdoor_sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 15 0 0 0</pose>
+      <diffuse>0.92 0.90 0.86 1</diffuse>
+      <specular>0.35 0.35 0.35 1</specular>
+      <direction>-0.35 0.20 -0.90</direction>
+    </light>
+
+    <!-- 1.22m 标准红色塑胶跑道 + 左右白边线 + 室外暗绿草坪背景（防止灰白虚空干扰白线循迹） -->
+    <model name="red_track_ground">
+      <static>true</static>
+      <link name="ground_link">
+        <collision name="ground_col"><geometry><plane><normal>0 0 1</normal><size>60 24</size></plane></geometry></collision>
+        <visual name="stadium_grass">
+          <pose>17.0 0 -0.006 0 0 0</pose>
+          <geometry><box><size>50.0 24.0 0.004</size></box></geometry>
+          <material>
+            <ambient>0.12 0.24 0.12 1</ambient>
+            <diffuse>0.16 0.32 0.15 1</diffuse>
+          </material>
+        </visual>
+        <visual name="track_surface">
+          <pose>17.0 0 -0.002 0 0 0</pose>
+          <geometry><box><size>40.0 1.22 0.004</size></box></geometry>
+          <material>
+            <ambient>0.55 0.22 0.18 1</ambient>
+            <diffuse>0.65 0.25 0.20 1</diffuse>
+            <specular>0.22 0.20 0.20 1</specular>
+          </material>
+        </visual>
+        <visual name="white_line_left">
+          <pose>17.0 0.61 0.001 0 0 0</pose>
+          <geometry><box><size>40.0 0.05 0.002</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.98 0.98 0.98 1</diffuse></material>
+        </visual>
+        <visual name="white_line_right">
+          <pose>17.0 -0.61 0.001 0 0 0</pose>
+          <geometry><box><size>40.0 0.05 0.002</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.98 0.98 0.98 1</diffuse></material>
+        </visual>
+        <!-- 毫米级塑胶接缝微颠簸（考验真实颠簸下的视觉防抖） -->
+        <collision name="seam_bump_1"><pose>14.2 0 0.002 0 0 0</pose><geometry><box><size>0.06 1.22 0.004</size></box></geometry></collision>
+        <collision name="seam_bump_2"><pose>29.8 0 0.002 0 0 0</pose><geometry><box><size>0.06 1.22 0.004</size></box></geometry></collision>
+      </link>
+    </model>
+
+    <!-- 2 号区发车蓝挡板 (40cm x 50cm，放在车头前 15cm 处 x=6.15m，支持 set_pose 移开) -->
+    <model name="launch_blue_board">
+      <static>true</static>
+      <pose>6.15 0 0.25 0 0 0</pose>
+      <link name="board_link">
+        <visual name="vis">
+          <geometry><box><size>0.03 0.40 0.50</size></box></geometry>
+          <material><ambient>0.06 0.28 0.85 1</ambient><diffuse>0.08 0.35 0.95 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 3 号斑马线 (10.5cm x 29.7cm 白条，间隔 10.5cm) -->
+    <model name="zebra_crossing">
+      <static>true</static>
+      <pose>15.15 0 0.0015 0 0 0</pose>
+      <link name="zebra_link">
+        <visual name="s1"><pose>0 -0.42 0 0 0 0</pose><geometry><box><size>0.297 0.105 0.002</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="s2"><pose>0 -0.21 0 0 0 0</pose><geometry><box><size>0.297 0.105 0.002</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="s3"><pose>0  0.00 0 0 0 0</pose><geometry><box><size>0.297 0.105 0.002</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="s4"><pose>0  0.21 0 0 0 0</pose><geometry><box><size>0.297 0.105 0.002</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="s5"><pose>0  0.42 0 0 0 0</pose><geometry><box><size>0.297 0.105 0.002</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 40cm 离地高 60x17x6.7cm 横排三灯龙门架 (x=20.6m，支持 visual_config 动态切红/绿自发光) -->
+    <model name="traffic_light_gantry">
+      <static>true</static>
+      <pose>20.6 0 0.485 0 0 0</pose>
+      <link name="gantry_link">
+        <visual name="box">
+          <geometry><box><size>0.067 0.60 0.17</size></box></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.08 0.08 0.08 1</diffuse></material>
+        </visual>
+        <visual name="lamp_red">
+          <pose>-0.036 0.19 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.055</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.25 0.02 0.02 1</ambient><diffuse>0.9 0.08 0.08 1</diffuse><emissive>0.95 0.05 0.05 1</emissive></material>
+        </visual>
+        <visual name="lamp_yellow">
+          <pose>-0.036 0.0 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.055</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.25 0.20 0.02 1</ambient><diffuse>0.5 0.4 0.05 1</diffuse><emissive>0.0 0.0 0.0 1</emissive></material>
+        </visual>
+        <visual name="lamp_green">
+          <pose>-0.036 -0.19 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.055</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.02 0.20 0.04 1</ambient><diffuse>0.08 0.5 0.12 1</diffuse><emissive>0.0 0.0 0.0 1</emissive></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 可物理撞飞的 8cm 高、7.8cm 底径反色双锥桶（非 static！） -->
+    <model name="cone_1">
+      <pose>24.5 0.22 0.04 0 0 0</pose>
+      <link name="cone_link">
+        <inertial><mass>0.04</mass><inertia><ixx>0.00003</ixx><iyy>0.00003</iyy><izz>0.00003</izz></inertia></inertial>
+        <collision name="col"><geometry><cylinder><radius>0.039</radius><length>0.08</length></cylinder></geometry></collision>
+        <visual name="vis">
+          <geometry><cylinder><radius>0.039</radius><length>0.08</length></cylinder></geometry>
+          <material><ambient>0.05 0.25 0.88 1</ambient><diffuse>0.08 0.35 0.96 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="cone_2">
+      <pose>26.7 -0.22 0.04 0 0 0</pose>
+      <link name="cone_link">
+        <inertial><mass>0.04</mass><inertia><ixx>0.00003</ixx><iyy>0.00003</iyy><izz>0.00003</izz></inertia></inertial>
+        <collision name="col"><geometry><cylinder><radius>0.039</radius><length>0.08</length></cylinder></geometry></collision>
+        <visual name="vis">
+          <geometry><cylinder><radius>0.039</radius><length>0.08</length></cylinder></geometry>
+          <material><ambient>0.05 0.25 0.88 1</ambient><diffuse>0.08 0.35 0.96 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 4 号黄胶带停车区 (x=30.5~32.33m, 10cm 宽黄胶带 + 随机侧蓝挡板) -->
+    <model name="parking_zone_4">
+      <static>true</static>
+      <pose>30.5 0 0.0015 0 0 0</pose>
+      <link name="park_link">
+        <visual name="entry_tape"><pose>0 0 0 0 0 0</pose><geometry><box><size>0.10 1.22 0.002</size></box></geometry><material><diffuse>0.95 0.85 0.05 1</diffuse></material></visual>
+        <visual name="center_tape"><pose>0.915 0 0 0 0 0</pose><geometry><box><size>1.83 0.10 0.002</size></box></geometry><material><diffuse>0.95 0.85 0.05 1</diffuse></material></visual>
+        <visual name="end_tape"><pose>1.83 0 0 0 0 0</pose><geometry><box><size>0.10 1.22 0.002</size></box></geometry><material><diffuse>0.95 0.85 0.05 1</diffuse></material></visual>
+        <visual name="blocked_board">
+          <pose>0.05 0.30 0.25 0 0 0</pose>
+          <geometry><box><size>0.03 0.40 0.50</size></box></geometry>
+          <material><ambient>0.06 0.28 0.85 1</ambient><diffuse>0.08 0.35 0.95 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 引入 XT-NetRC 1:1 车模（停于 2 号区待发车） -->
+    <include>
+      <uri>model://xt_netrc_2026</uri>
+      <pose>5.8 0 0.05 0 0 0</pose>
+    </include>
+  </world>
+</sdf>

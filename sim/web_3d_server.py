@@ -39,6 +39,7 @@ from net import UdpRemoteReceiver, AdaptiveVideoStreamer
 from utils.hud_overlay import draw_front_ar_hud, draw_gimbal_ar_hud
 from sim.world import RaceWorld
 from sim.camera_renderer import SyntheticCameraRenderer
+from version import VERSION
 
 
 class Live3DSimEngine:
@@ -50,8 +51,20 @@ class Live3DSimEngine:
         "glare":         ("configs/config_glare.json",         "glare",  "LEFT",  4.5,   False),
         "sprint_sunny":  ("configs/config_sprint_sunny.json",  "sunny",  "LEFT",  4.5,   False),
         "sprint_cloudy": ("configs/config_sprint_cloudy.json", "cloudy", "RIGHT", 4.5,   False),
+        "sprint_glare":  ("configs/config_sprint_sunny.json",  "glare",  "LEFT",  4.5,   False),
         "glare_green":   ("configs/config_glare.json",         "glare",  "LEFT",  4.5,   True),
         "tl_stuck":      ("configs/config_sunny.json",         "sunny",  "LEFT",  999.0, False),
+    }
+
+    PRESET_TO_COMBO = {
+        "sunny":         ("conservative", "red",  "sunny"),
+        "cloudy":        ("conservative", "blue", "cloudy"),
+        "glare":         ("conservative", "red",  "glare"),
+        "sprint_sunny":  ("sprint",       "red",  "sunny"),
+        "sprint_cloudy": ("sprint",       "blue", "cloudy"),
+        "sprint_glare":  ("sprint",       "red",  "glare"),
+        "glare_green":   ("conservative", "red",  "glare_green"),
+        "tl_stuck":      ("conservative", "red",  "tl_stuck"),
     }
 
     def __init__(self, preset: str = "sunny", distractor_group: str = "chaos"):
@@ -60,6 +73,10 @@ class Live3DSimEngine:
         self.renderer = SyntheticCameraRenderer()
 
         self.preset = preset if preset in self.PRESETS else "sunny"
+        self.speed_tier, self.track_color_sel, self.env_mode = self.PRESET_TO_COMBO.get(
+            self.preset, ("sprint", "red", "sunny")
+        )
+        self.domain_rand = False
         self.distractor_group = distractor_group if distractor_group in RaceWorld.DISTRACTOR_GROUPS else "chaos"
         self.distractor_seed = 2026
         self.blocked_slot_override = None  # None=跟随预设, "LEFT"=右格为空位, "RIGHT"=左格为空位
@@ -120,10 +137,21 @@ class Live3DSimEngine:
 
     def reset(self, preset: str = None, manual_stage0: bool = None,
               distractor_group: str = None, distractor_seed: int = None,
-              blocked_slot: str = None):
+              blocked_slot: str = None, speed_tier: str = None,
+              track_color: str = None, env_mode: str = None,
+              domain_rand: bool = None):
         with self._lock:
             if preset and preset in self.PRESETS:
                 self.preset = preset
+                self.speed_tier, self.track_color_sel, self.env_mode = self.PRESET_TO_COMBO[preset]
+            if speed_tier in ("conservative", "sprint"):
+                self.speed_tier = speed_tier
+            if track_color in ("red", "blue"):
+                self.track_color_sel = track_color
+            if env_mode in ("sunny", "cloudy", "glare", "glare_green", "tl_stuck"):
+                self.env_mode = env_mode
+            if domain_rand is not None:
+                self.domain_rand = bool(domain_rand)
             if manual_stage0 is not None:
                 self.manual_stage0 = bool(manual_stage0)
             if distractor_group and distractor_group in RaceWorld.DISTRACTOR_GROUPS:
@@ -133,7 +161,26 @@ class Live3DSimEngine:
             if blocked_slot in ("LEFT", "RIGHT"):
                 self.blocked_slot_override = blocked_slot
 
-            cfg_rel, lighting, preset_blk, red_s, washed_green = self.PRESETS[self.preset]
+            # 按正交组合动态选择真实配置 JSON（绝不改核心算法，100% 跑实车同一套代码！）
+            if self.speed_tier == "sprint":
+                cfg_rel = "configs/config_sprint_cloudy.json" if self.track_color_sel == "blue" else "configs/config_sprint_sunny.json"
+            else:
+                if self.track_color_sel == "blue":
+                    cfg_rel = "configs/config_cloudy.json"
+                elif self.env_mode in ("glare", "glare_green"):
+                    cfg_rel = "configs/config_glare.json"
+                else:
+                    cfg_rel = "configs/config_sunny.json"
+
+            lighting_map = {
+                "sunny": ("sunny", 4.5, False),
+                "cloudy": ("cloudy", 4.5, False),
+                "glare": ("glare", 4.5, False),
+                "glare_green": ("glare", 4.5, True),
+                "tl_stuck": ("sunny", 999.0, False),
+            }
+            lighting, red_s, washed_green = lighting_map[self.env_mode]
+            preset_blk = "RIGHT" if self.track_color_sel == "blue" else "LEFT"
             blk_slot = self.blocked_slot_override if self.blocked_slot_override in ("LEFT", "RIGHT") else preset_blk
             with open(os.path.join(PROJECT_ROOT, cfg_rel), "r", encoding="utf-8") as f:
                 self.cfg = json.load(f)
@@ -146,6 +193,8 @@ class Live3DSimEngine:
                 glare_washed_green=washed_green,
                 distractor_group=self.distractor_group,
                 seed=self.distractor_seed,
+                domain_rand=self.domain_rand,
+                cone_jitter_m=0.10 if self.domain_rand else 0.0,
             )
             self.track_centerline = self._build_3d_centerline(self.world)
             self.trail_pts = []
@@ -170,6 +219,7 @@ class Live3DSimEngine:
             self.disconnect_until_t = -1.0
             self.watchdog_status = "IDLE"
             self.lock_toast = ""
+            self.board_bg_calibrated = False
             self.manual_keys = {"w": False, "s": False, "a": False, "d": False}
 
             mode_str = "手动5G遥控模式(W/A/S/D+Space)" if self.manual_stage0 else "全自动极速演练模式"
@@ -275,6 +325,7 @@ class Live3DSimEngine:
                     right_line_x=self.fsm.lane.last_right_x,
                     locked_side=self.fsm.cone_avoid_side,
                     lane_center_x=self.fsm.lane.last_center,
+                    row_edges=self.fsm.lane.last_row_edges,
                 )
         elif self.fsm.stage == "STAGE_2_ZEBRA":
             zebra_by = getattr(self.fsm.zebra, "last_bottom_y", 0)
@@ -304,6 +355,8 @@ class Live3DSimEngine:
             traffic_dist_m=dist_tl,
             gimbal_pitch=self.gimbal.current_pitch,
             stage=self.fsm.stage,
+            lamp_circles=self.renderer.last_gimbal_lamps,
+            qr_box=self.renderer.last_gimbal_qr_box,
         )
 
         ok1, b1 = cv2.imencode(".jpg", front_hud, [int(cv2.IMWRITE_JPEG_QUALITY), 76])
@@ -357,9 +410,11 @@ class Live3DSimEngine:
 
             self.world.step_environment(dt, self.fsm.stage)
             front_frame, gimbal_frame = self._render_cameras_locked()
+            self.sensors.yaw_deg = math.degrees(self.world.car.psi)
             voice_played = False
 
             if self.fsm.stage == "STAGE_0_REMOTE":
+                self.fsm.sample_blue_board_bg(front_frame)
                 if self.sim_t < self.disconnect_until_t:
                     # 模拟 5G 断网：停止送入心跳包，让两级看门狗接管
                     wd_st, spd, steer, _ = self.udp_rx.evaluate_command(now_t=self.sim_t)
@@ -400,7 +455,15 @@ class Live3DSimEngine:
             else:
                 self.watchdog_status = "LOCKED"
                 trip_cm = self.sensors.read_trip_distance_cm()
-                act = self.fsm.step_auto(front_frame, gimbal_frame, trip_distance_cm=trip_cm, now_t=self.sim_t)
+                yaw_deg = self.sensors.read_yaw_deg()
+                act = self.fsm.step_auto(
+                    front_frame,
+                    gimbal_frame,
+                    trip_distance_cm=trip_cm,
+                    now_t=self.sim_t,
+                    dt=dt,
+                    yaw_deg=yaw_deg,
+                )
                 if act["reset_encoder"]:
                     self.sensors.reset_encoder_trip()
                 if act["gimbal_pose"] == "TRAFFIC_UP":
@@ -412,29 +475,32 @@ class Live3DSimEngine:
                     voice_played = True
                 if act["enter_finish_qr"]:
                     self.chassis.emergency_stop()
-                    self.gimbal.pose_qr_scan()
+                    self.gimbal.pose_qr_scan(slot=act.get("qr_slot"))
                     self.video_streamer.set_profile("qr_hd")
                 else:
                     self.chassis.drive(act["speed"], act["steer"])
+                    if act.get("gimbal_delta") is not None:
+                        dy, dp = act["gimbal_delta"]
+                        self.gimbal.nudge_angles(dy, dp)
 
                 if act["event_log"]:
                     self.events.append((round(self.sim_t, 2), self.fsm.stage, act["event_log"]))
 
                 stall_act, stopped_sec = self.stall_wd.check(self.chassis.current_speed, self.fsm.stage, now_t=self.sim_t)
                 if stall_act == "FORCE_ESCAPE":
-                    esc_v = float(self.cfg["control"]["speed_escape"])
-                    self.chassis.drive(esc_v, 0.0)
-                    self.events.append((round(self.sim_t, 2), self.fsm.stage, f"停滞 {stopped_sec:.1f}s -> 强行脱困防20s判负!"))
-                    if self.fsm.stage == "STAGE_3_TRAFFIC":
-                        self.fsm.traffic_done = True
-                        self.fsm._advance_stage()
+                    esc_act = self.fsm.handle_stall_escape(now_t=self.sim_t)
+                    if esc_act["gimbal_pose"] == "DRIVE":
                         self.gimbal.pose_drive()
+                    elif esc_act["gimbal_pose"] == "TRAFFIC_UP":
+                        self.gimbal.pose_traffic_light()
+                    self.chassis.drive(esc_act["speed"], esc_act["steer"])
+                    self.events.append((round(self.sim_t, 2), self.fsm.stage, f"停滞 {stopped_sec:.1f}s -> {esc_act['event_log']}"))
                     self.stall_wd.reset()
 
             curv = self.world.curvature_at(self.world.car.s)
             d_pulses = self.world.car.step(self.chassis.current_speed, self.chassis.current_steer, curv, dt)
             self.sensors.add_sim_pulses(d_pulses)
-            self.wheel_spin_rad += (self.world.car.v * dt) / 0.04
+            self.wheel_spin_rad += (self.world.car.v * dt) / max(0.01, self.world.car.wheel_radius_m)
 
             wx, wz, _ = self._sd_to_xz(self.world.car.s, self.world.car.d)
             if not self.trail_pts or math.hypot(wx - self.trail_pts[-1][0], wz - self.trail_pts[-1][1]) >= 0.16:
@@ -490,7 +556,11 @@ class Live3DSimEngine:
             toast_msg = self.lock_toast if time.monotonic() < self.lock_toast_until else ""
 
             return {
+                "version": VERSION,
                 "preset": self.preset,
+                "speed_tier": self.speed_tier,
+                "env_mode": self.env_mode,
+                "domain_rand": self.domain_rand,
                 "distractor_group": self.distractor_group,
                 "distractor_seed": self.distractor_seed,
                 "distractor_count": len(distractors_3d),
@@ -608,6 +678,18 @@ def make_handler(engine: Live3DSimEngine, html_bytes: bytes):
             elif action == "set_preset":
                 engine.reset(cmd.get("preset", "sunny"))
                 engine.paused = False
+            elif action == "set_speed_tier":
+                engine.reset(speed_tier=cmd.get("tier", "sprint"))
+                engine.paused = False
+            elif action == "set_track_color":
+                engine.reset(track_color=cmd.get("color", "red"))
+                engine.paused = False
+            elif action == "set_env_mode":
+                engine.reset(env_mode=cmd.get("mode", "sunny"))
+                engine.paused = False
+            elif action == "toggle_domain_rand":
+                engine.reset(domain_rand=(not engine.domain_rand))
+                engine.paused = False
             elif action == "set_distractor":
                 engine.reset(distractor_group=cmd.get("group", "chaos"))
                 engine.paused = False
@@ -648,12 +730,12 @@ def main():
     parser = argparse.ArgumentParser(description="smartcar_2026 实时 3D 仿真可视化服务器 Pro")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8088)
-    parser.add_argument("--preset", choices=["sunny", "cloudy", "glare", "sprint_sunny", "sprint_cloudy", "glare_green", "tl_stuck"], default="sprint_sunny")
+    parser.add_argument("--preset", choices=["sunny", "cloudy", "glare", "sprint_sunny", "sprint_cloudy", "sprint_glare", "glare_green", "tl_stuck"], default="sprint_sunny")
     args = parser.parse_args()
 
     html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_3d_viewer.html")
     with open(html_path, "rb") as f:
-        html_bytes = f.read()
+        html_bytes = f.read().replace(b"__SMARTCAR_VERSION__", VERSION.encode("utf-8"))
 
     engine = Live3DSimEngine(preset=args.preset)
     sim_thread = threading.Thread(target=engine.run_loop, daemon=True)
@@ -661,7 +743,7 @@ def main():
 
     server = ThreadingHTTPServer((args.host, args.port), make_handler(engine, html_bytes))
     print("=" * 78)
-    print("【smartcar_2026 实时 3D 仿真可视化 Pro 已启动】")
+    print(f"【smartcar_2026 {VERSION} 实时 3D 仿真可视化 Pro 已启动】")
     print(f"  请在 Windows 浏览器直接打开： http://192.168.64.128:{args.port}")
     print(f"  (若在本机直接访问：           http://127.0.0.1:{args.port})")
     print("  按 Ctrl+C 退出服务。")
