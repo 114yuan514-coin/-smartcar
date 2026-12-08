@@ -3,7 +3,7 @@
 > **当前状态**：
 > - 5G 流量卡：**中国电信 5G**（APN：`ctnet`，车端 5G 网卡常见名：`wwan0` / `usb0`）
 > - 云服务器 IP：**暂用模拟公网 IP `203.0.113.10`**（RFC 5737 标准公网测试段，后续买到真云服只需替换这 1 个 IP，其余代码零改动！）
-> - 模拟车端：本地 VMware Ubuntu 虚拟机（`yuan@192.168.64.128`）
+> - 模拟车端：本地 VMware Ubuntu 虚拟机（`<USER>@<VM_IP>`）
 
 ---
 
@@ -24,13 +24,13 @@
 
 ## 二、现在就能跑通的“模拟云服务器 IP”离线验收（无需买云服）
 
-1. **在 Windows PowerShell 将工程同步到 Ubuntu 模拟车端 (`192.168.64.128`)**：
+1. **在 Windows PowerShell 将工程同步到 Ubuntu 模拟车端 (`<VM_IP>`)**：
    ```powershell
-   scp -r "D:\works(really)\smartcar_2026" yuan@192.168.64.128:~/
+   scp -r "<LOCAL_PROJECT_DIR>\smartcar_2026" <USER>@<VM_IP>:~/
    ```
 2. **登录 Ubuntu 模拟车端并跑通 4 项模拟链路验收**：
    ```bash
-   ssh yuan@192.168.64.128
+   ssh <USER>@<VM_IP>
    cd ~/smartcar_2026
    # 1) 启动安检门校验三套 JSON 配置（正午/阴天/逆光）
    python3 config_launcher.py --cfg configs/config_sunny.json --sim
@@ -51,7 +51,7 @@
      ```
    - 在另一终端（或 Windows 装好 Python 后）测试 20Hz 发包 + 断网急停 + TCP 切自主：
      ```bash
-     python3 net/remote_client.py --ip 192.168.64.128 --udp-port 19000 --tcp-port 19001 --switch-auto
+     python3 net/remote_client.py --ip <VM_IP> --udp-port 19000 --tcp-port 19001 --switch-auto
      ```
 
 ---
@@ -91,6 +91,6 @@
    sudo bash deploy/setup_car_frpc_telecom5g.sh <REAL_CLOUD_IP>
    ```
 4. **用手机开热点给笔记本（彻底断开局域网），做 3 项公网实测**：
-   - `ssh yuan@<REAL_CLOUD_IP> -p 6000`
+   - `ssh <USER>@<REAL_CLOUD_IP> -p 6000`
    - `python3 net/remote_client.py --ip <REAL_CLOUD_IP> --udp-port 19000 --tcp-port 19001 --switch-auto`（拔掉热点验证 0.3s 降速 / 0.8s 急停）
    - `iperf3 -c <REAL_CLOUD_IP> -t 10`（实测电信 5G 上行带宽）

@@ -96,26 +96,76 @@ smartcar_2026/
 
 ## 快速启动
 
+### 1. 安装依赖
+
 ```bash
 pip install -r requirements.txt
+```
 
-# 1. 一键全量自检（红线 + 23项单测 + 14场烤机 + 真图盲测）
+### 2. 分项自检与回归测试
+
+8 条上车红线自动扫雷：
+
+```bash
 python3 tests/audit_redlines.py
+```
+
+23 项零硬件工程骨架单元测试：
+
+```bash
 python3 tests/test_stage1_skeleton.py
+```
+
+主轨 14 场魔鬼烤机（保底 + 冲刺 + 域随机化 + 紧邻双桶）：
+
+```bash
 python3 sim/sim_runner.py --mode stress-suite
+```
+
+真实赛场实拍图反过拟合盲测（横排三灯 + 斑马线与 4 号停车区）：
+
+```bash
 python3 docs/real_site_samples/analyze_real_sample.py
 python3 docs/real_site_samples/analyze_real_zebra_parking.py
+```
 
-# 2. 启动 8088 实时 3D 网页仿真 Pro（浏览器打开 http://<IP>:8088，支持冲刺+强逆光/阴天/域随机化自由组合）
+### 3. 启动 8088 实时 3D 网页仿真 Pro
+
+启动后在浏览器打开 `http://<IP>:8088`（网页右上角支持保底/冲刺 × 红/蓝道 × 晴天/阴天/斜逆光/晒白绿灯/红灯卡死 × 域随机化自由组合）：
+
+```bash
 python3 -u sim/web_3d_server.py --port 8088
+```
 
-# 3. Modern Gazebo 10.7 图形窗口仿真（Ubuntu 桌面双终端）
-# 终端 1（默认晴天，也可带参 ~/gz_win LEFT glare 0.04）：
+如需启动时直接进入冲刺档 + 斜逆光强反光：
+
+```bash
+python3 -u sim/web_3d_server.py --port 8088 --preset sprint_glare
+```
+
+### 4. Modern Gazebo 10.7 3D 物理仿真（Ubuntu 桌面）
+
+终端 1 — 启动 Gazebo 3D 赛道窗口（默认晴天，也可带参如 `bash deploy/gz_win.sh LEFT glare 0.04`）：
+
+```bash
 bash deploy/gz_win.sh
-# 终端 2（一键跑保底/冲刺、切左右蓝挡板、按 [6] 切换强逆光/阴天/夕阳）：
-bash deploy/gz_menu.sh
+```
 
-# 4. 实车/模拟启动安检门
+终端 2 — 启动交互式一键控车菜单（单键跑保底/冲刺、3 连跑压测、按 `[4]` 实时移动 3D 蓝挡板、按 `[6]` 切换强逆光/阴天/夕阳）：
+
+```bash
+bash deploy/gz_menu.sh
+```
+
+无头全自动跑 6 场多变量复杂环境矩阵验收：
+
+```bash
+bash deploy/test_gz_env_matrix.sh
+```
+
+### 5. 实车 / 模拟启动安检门
+
+```bash
 python3 config_launcher.py --cfg configs/config_sunny.json --sim
 ```
 

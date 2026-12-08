@@ -12,7 +12,7 @@ smartcar_2026 实时 3D 仿真可视化服务器 · Pro 升级版
   python3 -u sim/web_3d_server.py --port 8088
 
 在 Windows 浏览器打开：
-  http://192.168.64.128:8088
+  http://<VM_IP>:8088
 """
 
 import argparse
@@ -744,7 +744,7 @@ def main():
     server = ThreadingHTTPServer((args.host, args.port), make_handler(engine, html_bytes))
     print("=" * 78)
     print(f"【smartcar_2026 {VERSION} 实时 3D 仿真可视化 Pro 已启动】")
-    print(f"  请在 Windows 浏览器直接打开： http://192.168.64.128:{args.port}")
+    print(f"  请在浏览器直接打开：        http://<VM_IP>:{args.port}")
     print(f"  (若在本机直接访问：           http://127.0.0.1:{args.port})")
     print("  按 Ctrl+C 退出服务。")
     print("=" * 78)

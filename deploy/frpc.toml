@@ -29,7 +29,7 @@ log.to = "/var/log/frpc.log"
 log.level = "info"
 log.maxDays = 7
 
-# 规则 1：车端 SSH 穿透（远控端执行：ssh yuan@<CLOUD_IP> -p 6000）
+# 规则 1：车端 SSH 穿透（远控端执行：ssh <USER>@<CLOUD_IP> -p 6000）
 [[proxies]]
 name = "car_ssh"
 type = "tcp"
