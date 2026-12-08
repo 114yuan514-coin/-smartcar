@@ -3,7 +3,8 @@
 > 当前封版版本：`V1.0.7`（唯一版本真源：[version.py](version.py)，同步展示于启动安检门、8088 3D 演示页面顶栏/标题栏与发布包命名 `smartcar_2026_V1.0.7`）。  
 > 面向 2026 第二十一届全国大学生智能汽车竞赛（室外赛项二：室外 5G 远程驾驶无人车赛）的实车化工程代码库与双轨闭环仿真平台。  
 > 单一代码库承诺：主轨（Python + OpenCV + Three.js 3D）、附轨（ROS 2 Lyrical + Modern Gazebo 10.7 3D 物理引擎）与上实车共用 100% 同一套 `vision/` + `fsm/` + `drivers/` 核心代码，仅通过 JSON 标定相机几何与场景参数。  
-> 通信配置：中国电信 5G（APN: `ctnet`）+ FRP 内网穿透（默认占位模拟公网 IP `203.0.113.10`，部署真云服可用 `tools/sync_cloud_ip.py` 一键替换）。
+> 通信配置：中国电信 5G（APN: `ctnet`）+ FRP 内网穿透（默认占位模拟公网 IP `203.0.113.10`，部署真云服可用 `tools/sync_cloud_ip.py` 一键替换）。  
+> 详细技术方案与架构设计见：[docs/TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md)。
 
 ---
 
@@ -73,6 +74,7 @@ smartcar_2026/
 │   ├── models/xt_netrc_2026/model.sdf       # Modern Gazebo 10.7 阿克曼车模 + 双摄 + 云台 + IMU
 │   └── worlds/smartcar_track_2026.sdf       # 动态生成的 1:1 官方 1-2-3-4 赛道 SDF
 ├── docs/
+│   ├── TECHNICAL_DESIGN.md                  # 系统架构、状态机、视觉算法与实车标定技术方案
 │   ├── SDK_ANALYSIS_TEMPLATE.md             # 官方 SDK 拆解与接口映射模板
 │   └── real_site_samples/                   # 5 张真实赛场参考图 + 反过拟合盲测脚本
 └── tests/
