@@ -163,7 +163,7 @@
     <div class="sec-label">速度档 &amp; 赛道底色（可与下方光照/故障任意自由组合！）</div>
     <div class="btn-row">
       <button id="tier-conservative" onclick="sendCtrl({action:'set_speed_tier', tier:'conservative'})">一轮保底 (~29s)</button>
-      <button id="tier-sprint" class="success active" onclick="sendCtrl({action:'set_speed_tier', tier:'sprint'})">二轮国一冲刺 (&lt;23.5s)</button>
+      <button id="tier-sprint" class="success active" onclick="sendCtrl({action:'set_speed_tier', tier:'sprint'})">二轮竞速档 (&lt;23.5s)</button>
       <button id="tc-red" class="active" onclick="sendCtrl({action:'set_track_color', color:'red'})">红道(逆时针)</button>
       <button id="tc-blue" onclick="sendCtrl({action:'set_track_color', color:'blue'})">蓝道(顺时针)</button>
     </div>
@@ -929,7 +929,7 @@
             toastEl.style.display = "none";
           }
 
-          const tierTxt = st.speed_tier === "sprint" ? "国一冲刺" : "一轮保底";
+          const tierTxt = st.speed_tier === "sprint" ? "竞速档" : "一轮保底";
           const envNames = { sunny: "晴天", cloudy: "阴天", glare: "斜逆光", glare_green: "晒白绿灯", tl_stuck: "红灯卡死" };
           const envTxt = envNames[st.env_mode] || st.lighting;
           const drTxt = st.domain_rand ? " | 域随机化:ON" : "";

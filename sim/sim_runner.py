@@ -351,7 +351,7 @@ def print_scorecard(title: str, res: dict):
 
 
 def run_stress_suite():
-    """验证项 3：12 场极端工况魔鬼烤机仿真（保底<30s + 国一冲刺<25s + 32干扰 + 假卡死 + 16s保命 + 域随机化 + 1.1m紧邻双桶）。"""
+    """验证项 3：12 场极端工况魔鬼烤机仿真（保底<30s + 竞速档<25s + 32干扰 + 假卡死 + 16s保命 + 域随机化 + 1.1m紧邻双桶）。"""
     print("\n" + "#" * 98)
     print("#  smartcar_2026 极端工况魔鬼烤机仿真套件（12 场全自动评测 | 含域随机化+1.1m紧邻双桶）")
     print("#" * 98)
@@ -365,8 +365,8 @@ def run_stress_suite():
         ("烤机5: 红绿灯真硬件卡死 (16s脱困防判负)",    "configs/config_sunny.json",         "sunny",  999.0,"LEFT",  False, False, "spectators",      120.0,"stress_5_tlstuck",    {}),
         ("烤机6: 正午晒白绿灯假卡死 (0罚时恢复)",      "configs/config_glare.json",         "glare",  4.5,  "LEFT",  False, True,  "foliage_banners", 30.0, "stress_6_glare_green", {}),
         ("烤机7: 终极全混合32个路边干扰 (chaos)",      "configs/config_sunny.json",         "sunny",  4.5,  "RIGHT", False, False, "chaos",           30.0, "stress_7_chaos",       {}),
-        ("烤机8: 国一冲刺档·红道+全混合干扰 (<23.5s)", "configs/config_sprint_sunny.json",  "sunny",  4.5,  "LEFT",  False, False, "chaos",           23.5, "stress_8_sprint_red",  {}),
-        ("烤机9: 国一冲刺档·蓝道顺时针+干扰 (<23.5s)", "configs/config_sprint_cloudy.json", "cloudy", 4.5,  "RIGHT", False, False, "chaos",           23.5, "stress_9_sprint_blue", {}),
+        ("烤机8: 竞速档·红道+全混合干扰 (<23.5s)", "configs/config_sprint_sunny.json",  "sunny",  4.5,  "LEFT",  False, False, "chaos",           23.5, "stress_8_sprint_red",  {}),
+        ("烤机9: 竞速档·蓝道顺时针+干扰 (<23.5s)", "configs/config_sprint_cloudy.json", "cloudy", 4.5,  "RIGHT", False, False, "chaos",           23.5, "stress_9_sprint_blue", {}),
         ("烤机10: 域随机化(斑驳树影+颠簸+畸变+打滑)",  "configs/config_sunny.json",         "sunny",  4.5,  "LEFT",  False, False, "chaos",           32.0, "stress_10_domain_rand",
          {"domain_rand": True, "encoder_slip_ratio": -0.04, "cone_jitter_m": 0.12, "remote_latency_ms": 150.0, "seed": 9527}),
         ("烤机11: 极限紧邻双锥桶(间距1.1m+32干扰)",    "configs/config_sunny.json",         "sunny",  4.5,  "RIGHT", False, False, "chaos",           31.0, "stress_11_tight_cones",
@@ -436,7 +436,7 @@ def run_stress_suite():
         elif "紧邻双锥桶" in name:
             note = f"间距1.1m抢断回正 | 撞桶={res['cones_hit']}"
         elif "冲刺档" in name:
-            note = f"国一冲刺+32干扰 | 斑马={res['zebra_min_dist_cm']}cm"
+            note = f"竞速档+32干扰 | 斑马={res['zebra_min_dist_cm']}cm"
         elif "chaos" in name:
             note = "32个路边混合干扰0误判"
         else:

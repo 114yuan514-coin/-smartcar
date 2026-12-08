@@ -18,9 +18,9 @@
    - 4 号停车区双线索识别 + 200Hz IMU 航向锁（[vision/parking.py](vision/parking.py) + [fsm/race_fsm.py](fsm/race_fsm.py)）：地平线以下细黄胶带相对色度比 + 本道白线透视走廊门控 + 实心蓝板接地铁律（红道） / 动态地平线立面凸出几何（蓝道，抗蓝地同色与远处蓝天）+ 入库末段 IMU 航向锁 + 编码器断线物理超时兜底。
    - 分侧相对白度循迹 & 透视缩放双锥桶绕障（[vision/lane_tracker.py](vision/lane_tracker.py) + [vision/cones.py](vision/cones.py)）：左右半幅独立相对白度（免疫半阴半阳树影）+ 透视白线安全边界约束（全程防压白线）+ 远景动态修正与近距单桶锁向 + 1.1m 极限紧邻双桶回正抢断 + 出第 2 桶大偏航角（`>10°`）自动限速防甩尾。
    - 异步 NPU 推理 + HSV 无感降级双保险（[vision/npu_detector.py](vision/npu_detector.py) + [vision/npu_fallback.py](vision/npu_fallback.py)）：预留 YOLOv8/RKNN 异步推理接入，超时（`>80ms`）或连续 2 帧异常自动降级纯 HSV 完赛。
-3. 两轮博弈速度档（保底稳完赛 + 国一冲刺 `<23.5s`）：
+3. 两轮博弈速度档（保底稳完赛 + 竞速档 `<23.5s`）：
    - 一轮保底档：主轨实测 `28.9s ~ 29.9s`，Gazebo 实测 `~27.0s ~ 27.4s`，0 罚时、`+5` 高清扫码。
-   - 二轮国一冲刺档：主轨实测 `22.9s ~ 23.2s`（含 32 路边混合干扰、斜逆光、域随机化与 1.25m 紧邻双桶），Gazebo 实测 `~23.45s ~ 23.95s`（全程防压白线 `max|y| <= 0.30m`，双桶安全距 `0.35m ~ 0.44m`）。
+   - 二轮竞速档：主轨实测 `22.9s ~ 23.2s`（含 32 路边混合干扰、斜逆光、域随机化与 1.25m 紧邻双桶），Gazebo 实测 `~23.45s ~ 23.95s`（全程防压白线 `max|y| <= 0.30m`，双桶安全距 `0.35m ~ 0.44m`）。
 4. 双轨高保真 3D 闭环仿真 & 自由组合可视化控制台：
    - 主轨（8088 网页 3D 可视化 Pro）（[sim/web_3d_server.py](sim/web_3d_server.py) + [sim/web_3d_viewer.html](sim/web_3d_viewer.html)）：60FPS Three.js 3D 视窗 + 右下角双摄真实 OpenCV AR-HUD；支持速度档（保底/冲刺）× 赛道底色（红/蓝）× 光照故障（晴天/阴天/斜逆光强反光/晒白绿灯/红灯卡死）× 域随机化（树影/颠簸/畸变/打滑）任意正交自由组合，并支持手动 5G 键盘遥控第 1 阶段与 5G 断网注入。
    - 附轨（ROS 2 Lyrical + Modern Gazebo 10.7 物理闭环）（[sim/build_gz_world.py](sim/build_gz_world.py) + [sim/ros2_bridge.py](sim/ros2_bridge.py) + [sim/gz_referee.py](sim/gz_referee.py)）：
@@ -42,10 +42,10 @@ smartcar_2026/
 │   ├── config_sunny.json                    # 一轮保底·正午晴天红道 (<30s)
 │   ├── config_cloudy.json                   # 一轮保底·阴天蓝道顺时针 (<30s)
 │   ├── config_glare.json                    # 一轮保底·斜逆光强反光 (<30s)
-│   ├── config_sprint_sunny.json             # 二轮国一冲刺·红道 (<23.5s, 实测 23.1~23.2s)
-│   ├── config_sprint_cloudy.json            # 二轮国一冲刺·蓝道 (<23.5s, 实测 22.9~23.1s)
+│   ├── config_sprint_sunny.json             # 二轮竞速档·红道 (<23.5s, 实测 23.1~23.2s)
+│   ├── config_sprint_cloudy.json            # 二轮竞速档·蓝道 (<23.5s, 实测 22.9~23.1s)
 │   ├── config_gazebo_sunny.json             # Modern Gazebo 保底档 (2.65 m/s)
-│   └── config_gazebo_sprint_sunny.json      # Modern Gazebo 国一冲刺档 (<24s)
+│   └── config_gazebo_sprint_sunny.json      # Modern Gazebo 竞速档 (<24s)
 ├── vision/                                  # 6 大实车化视觉 + 异步 NPU/HSV 双保险
 │   ├── blue_board.py                        # 蓝挡板三态发车锁 + 15帧防污染中位数背景标定
 │   ├── lane_tracker.py                      # 分侧相对白度循迹 + 分行透视半宽 + PD 防抖
