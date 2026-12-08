@@ -178,4 +178,4 @@ python3 config_launcher.py --cfg configs/config_sunny.json --sim
 1. 替换云服务器公网 IP 与 Token：运行 `python3 tools/sync_cloud_ip.py --ip <你的云服IP> --mode real --token <你的Token>` 一键同步 `deploy/frpc.toml` 与全部 `configs/*.json`；
 2. 标定相机曝光与几何行号：使用 `tools/calibrate_v4l2_exposure.py` 标定前摄/云台手动曝光，实车静置后在 `configs/*.json` 中按实拍图微调 `camera.horizon_y`、`vision.zebra_stop_y`、`vision.cone_roi_y1 / cone_avoid_start_y / cone_avoid_full_y / cone_passed_min_y`；
 3. 接入实车 NPU 框：在 `configs/*.json` 中填入 `vision.npu_model_path`，`AsyncNpuDetector` 与 `NpuHsvDualInsurance` 将自动启用异步融合与超时回退 HSV 双保险。
-注：该项目无实车测试，没有具体实车落地案例。
+
