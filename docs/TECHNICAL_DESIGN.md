@@ -9,40 +9,45 @@
 本工程遵循单一代码库设计：主轨 3D 网页仿真、附轨 ROS 2 Lyrical + Modern Gazebo 10.7 物理引擎仿真与实车端（`main.py`）100% 共享同一套 `vision/`、`fsm/`、`net/` 与 `drivers/` 核心代码，仅通过 `configs/*.json` 切换相机几何标定与速度参数，杜绝仿真与实车代码分叉。
 
 ```mermaid
-flowchart LR
-  subgraph Sensors["输入与感知层 (drivers/ + net/)"]
-    CAM["双摄采集 (drivers/camera.py)\n前摄 120° + 云台 150°"]
-    IMU["200Hz IMU + 编码器\n(drivers/sensors.py)"]
-    NET["5G 远控通信 (net/)\nUDP 19000 + TCP 19001/19002"]
+%%{init: {'flowchart': {'padding': 18, 'nodeSpacing': 28, 'rankSpacing': 38}}}%%
+flowchart TD
+  subgraph Sensors["1. 输入与感知层 (drivers/ + net/)"]
+    direction LR
+    CAM["双摄采集\ncamera.py"]
+    IMU["IMU与编码器\nsensors.py"]
+    NET["5G 远控通信\nnet/"]
   end
 
-  subgraph Vision["室外抗干扰视觉层 (vision/)"]
-    V1["蓝挡板三态锁\nblue_board.py"]
-    V2["分侧相对白度循迹\nlane_tracker.py"]
-    V3["2D 斑马线聚类\nzebra.py"]
-    V4["横排三灯 + 时序差分\ntraffic_light.py"]
-    V5["透视走廊双锥桶\ncones.py"]
-    V6["4号区选位 + 扫码对齐\nparking.py / qr_align.py"]
-    NPU["异步 NPU + HSV 双保险\nnpu_detector.py / npu_fallback.py"]
+  subgraph Vision["2. 室外抗干扰视觉层 (vision/)"]
+    direction LR
+    V1["蓝挡板发车\nblue_board.py"]
+    V2["分侧白度循迹\nlane_tracker.py"]
+    V3["2D 斑马线\nzebra.py"]
+    V4["横排三灯\ntraffic_light.py"]
+    V5["双锥桶避障\ncones.py"]
+    V6["停车与扫码\nparking.py"]
+    NPU["NPU双保险\nnpu_detector.py"]
+    NPU -. ">80ms回退" .-> V5
+    NPU -. ">80ms回退" .-> V6
   end
 
-  subgraph Core["决策与状态机层 (fsm/)"]
-    FSM["6 阶段单向状态机\nrace_fsm.py"]
-    WD["16s 停滞脱困看门狗\nstall_watchdog.py"]
+  subgraph Core["3. 决策与状态机层 (fsm/)"]
+    direction LR
+    FSM["6阶段状态机\nrace_fsm.py"]
+    WD["16s看门狗\nstall_watchdog.py"]
+    WD --> FSM
   end
 
-  subgraph Act["执行与监控层"]
-    DRV["底盘/云台/非阻塞语音\nchassis.py / gimbal.py / audio.py"]
-    BB["异步黑匣子 + 体检\nblackbox.py / health.py"]
+  subgraph Act["4. 执行与监控层"]
+    direction LR
+    DRV["底盘/云台/语音\ndrivers/"]
+    BB["黑匣子与体检\nutils/"]
   end
 
   CAM --> Vision
-  NPU -. "超时 >80ms 自动降级" .-> V5
-  NPU -. "超时 >80ms 自动降级" .-> V6
   Vision --> FSM
   IMU --> FSM
   NET --> FSM
-  WD --> FSM
   FSM --> DRV
   FSM --> BB
 ```
@@ -62,15 +67,14 @@ flowchart LR
 ## 2. 6 阶段单向流水线状态机
 
 ```mermaid
-stateDiagram-v2
-  [*] --> STAGE_0_REMOTE: 5G 20Hz UDP 遥控
-  STAGE_0_REMOTE --> STAGE_1_LAUNCH: TCP 19001 切自主(不可逆硬锁遥控)
-  STAGE_1_LAUNCH --> STAGE_2_ZEBRA: 蓝挡板插板->撤板(永久退役)
-  STAGE_2_ZEBRA --> STAGE_3_TRAFFIC: 斑马线前刹停 10.3s + 非阻塞播报 + 云台抬头
-  STAGE_3_TRAFFIC --> STAGE_4_CONES: 光电红灯->绿灯放行 + 云台回正
-  STAGE_4_CONES --> STAGE_5_PARKING: 绕过 2/2 反色双锥桶(或双线索防漏计兜底)
-  STAGE_5_PARKING --> STAGE_6_FINISH: 识别4号区空位 + 编码器定距入库(或超时兜底)
-  STAGE_6_FINISH --> [*]: 切 1080P 低曝光高清扫码
+%%{init: {'flowchart': {'padding': 18, 'nodeSpacing': 24, 'rankSpacing': 32}}}%%
+flowchart TD
+  S0["STAGE_0_REMOTE\n5G UDP 遥控"] -->|"TCP 切自主"| S1["STAGE_1_LAUNCH\n蓝挡板发车"]
+  S1 -->|"撤板退役"| S2["STAGE_2_ZEBRA\n斑马线 10.3s"]
+  S2 -->|"云台抬头"| S3["STAGE_3_TRAFFIC\n光电红绿灯"]
+  S3 -->|"绿灯回正"| S4["STAGE_4_CONES\n双锥桶避障"]
+  S4 -->|"过 2 桶"| S5["STAGE_5_PARKING\n4 号区入库"]
+  S5 -->|"入库完成"| S6["STAGE_6_FINISH\n1080P 扫码"]
 ```
 
 ### 关键防误判与防压线控制细节
