@@ -86,17 +86,25 @@ smartcar_2026/
 
 ## 已验证测试成绩（Ubuntu 实测全绿）
 
-| 验证项 | 命令 | 实测结果 |
+| 验证项 | 命令（在项目根目录执行） | 实测结果 |
 |---|---|---|
 | 8 条上车红线扫雷 | `python3 tests/audit_redlines.py` | 0 处违规 [PASS]（核心源码 + 7 份 JSON） |
 | 工程骨架闭环自检 | `python3 tests/test_stage1_skeleton.py` | 23/23 PASS（限幅/看门狗/5G TCP 图传/真 1080P/NPU/异步黑匣子全过） |
-| 主轨 14 场魔鬼烤机 | `python3 sim/sim_runner.py --mode stress-suite` | 14/14 PASS（冲刺档 `22.9~23.2s` / 保底档 `28.9~29.9s`，含域随机化与 1.1m 紧邻双桶，0 罚时 `+5` 扫码） |
-| Modern Gazebo 6 场多变量矩阵 | `bash deploy/test_gz_env_matrix.sh` | 6/6 PASS（冲刺/保底 × 晴天/强逆光/阴天/夕阳 × 左右挡板 × 锥桶偏移，`max\|y\| <= 0.30m`，双桶距 `0.35~0.44m`） |
+| 主轨 14 场魔鬼烤机 | `python3 sim/sim_runner.py --mode stress-suite` | 14/14 PASS（竞速档 `23.0~23.4s` / 保底档 `28.8~29.9s`，含域随机化与 1.1m 紧邻双桶，0 罚时 `+5` 扫码） |
+| Modern Gazebo 6 场多变量矩阵 | `bash deploy/test_gz_env_matrix.sh` | 6/6 PASS（竞速/保底 × 晴天/强逆光/阴天/夕阳 × 左右挡板 × 锥桶偏移，`max\|y\| <= 0.33m`，双桶距 `0.35~0.44m`） |
 | 真实赛场实拍反过拟合盲测 | `analyze_real_sample.py` + `analyze_real_zebra_parking.py` | 35/35 PASS（横排三灯 `17/17` + 生产版斑马线/停车区 `18/18`，含 `0.7x/1.0x/1.2x`） |
 
 ---
 
 ## 快速启动
+
+### 0. 进入项目根目录（后续所有指令均在该目录直接复制运行）
+
+请将 `~/<项目路径>` 替换为你的实际项目目录（例如 `~/smartcar_2026`）：
+
+```bash
+cd ~/<项目路径>
+```
 
 ### 1. 安装依赖
 
@@ -118,7 +126,7 @@ python3 tests/audit_redlines.py
 python3 tests/test_stage1_skeleton.py
 ```
 
-主轨 14 场魔鬼烤机（保底 + 冲刺 + 域随机化 + 紧邻双桶）：
+主轨 14 场魔鬼烤机（保底 + 竞速 + 域随机化 + 紧邻双桶）：
 
 ```bash
 python3 sim/sim_runner.py --mode stress-suite
@@ -133,13 +141,13 @@ python3 docs/real_site_samples/analyze_real_zebra_parking.py
 
 ### 3. 启动 8088 实时 3D 网页仿真 Pro
 
-启动后在浏览器打开 `http://<IP>:8088`（网页右上角支持保底/冲刺 × 红/蓝道 × 晴天/阴天/斜逆光/晒白绿灯/红灯卡死 × 域随机化自由组合）：
+启动后在浏览器打开 `http://<IP>:8088`（网页右上角支持保底/竞速 × 红/蓝道 × 晴天/阴天/斜逆光/晒白绿灯/红灯卡死 × 域随机化自由组合）：
 
 ```bash
 python3 -u sim/web_3d_server.py --port 8088
 ```
 
-如需启动时直接进入冲刺档 + 斜逆光强反光：
+如需启动时直接进入竞速档 + 斜逆光强反光：
 
 ```bash
 python3 -u sim/web_3d_server.py --port 8088 --preset sprint_glare
@@ -153,7 +161,7 @@ python3 -u sim/web_3d_server.py --port 8088 --preset sprint_glare
 bash deploy/gz_win.sh
 ```
 
-终端 2 — 启动交互式一键控车菜单（单键跑保底/冲刺、3 连跑压测、按 `[4]` 实时移动 3D 蓝挡板、按 `[6]` 切换强逆光/阴天/夕阳）：
+终端 2 — 启动交互式一键控车菜单（单键跑保底/竞速、3 连跑压测、按 `[4]` 实时移动 3D 蓝挡板、按 `[6]` 切换强逆光/阴天/夕阳）：
 
 ```bash
 bash deploy/gz_menu.sh
@@ -176,5 +184,5 @@ python3 config_launcher.py --cfg configs/config_sunny.json --sim
 ## 上实车前 1 分钟校准清单
 
 1. 替换云服务器公网 IP 与 Token：运行 `python3 tools/sync_cloud_ip.py --ip <你的云服IP> --mode real --token <你的Token>` 一键同步 `deploy/frpc.toml` 与全部 `configs/*.json`；
-2. 标定相机曝光与几何行号：使用 `tools/calibrate_v4l2_exposure.py` 标定前摄/云台手动曝光，实车静置后在 `configs/*.json` 中按实拍图微调 `camera.horizon_y`、`vision.zebra_stop_y`、`vision.cone_roi_y1 / cone_avoid_start_y / cone_avoid_full_y / cone_passed_min_y`；
+2. 标定相机曝光与几何行号：运行 `python3 tools/calibrate_v4l2_exposure.py --dev /dev/cam_front` 标定前摄/云台手动曝光，实车静置后在 `configs/*.json` 中按实拍图微调 `camera.horizon_y`、`vision.zebra_stop_y`、`vision.cone_roi_y1 / cone_avoid_start_y / cone_avoid_full_y / cone_passed_min_y`；
 3. 接入实车 NPU 框：在 `configs/*.json` 中填入 `vision.npu_model_path`，`AsyncNpuDetector` 与 `NpuHsvDualInsurance` 将自动启用异步融合与超时回退 HSV 双保险。
